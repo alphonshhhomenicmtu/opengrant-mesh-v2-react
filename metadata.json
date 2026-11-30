@@ -1,0 +1,6 @@
+{
+  "name": "OpenGrant Mesh",
+  "description": "Interactive Open Agentic Website (MVP Profile 0.3) for cross-border developer grant eligibility auditing, rubric simulation, and federated agent-to-agent discovery.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

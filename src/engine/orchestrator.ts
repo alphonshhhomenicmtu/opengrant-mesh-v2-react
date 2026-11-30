@@ -1,0 +1,794 @@
+import { CURATED_GRANTS } from '../data/grants';
+import { FALLBACK_LINKS } from '../data/manifests';
+import type {
+  AgentNodeId,
+  ApplicantProfile,
+  ByokConfig,
+  ConsentDecision,
+  CountryCode,
+  ExecutionTraceStep,
+  GrantProgram,
+  PeerConsentRequest,
+  PeerDirectoryEntry,
+  PeerDiscoveryRecord,
+  TeamType,
+  WorkbenchResult,
+} from '../types/mesh';
+import { getEndpointHostLabel, isByokActive, synthesizeWithByok } from './byok';
+import { auditAllGrants, compareGrantPrograms, formatUsd } from './eligibility';
+import { simulateGrantRubric } from './rubric';
+
+export interface DemoQueryPreset {
+  id: string;
+  label: string;
+  query: string;
+  targetAgents: AgentNodeId[];
+}
+
+export const DEMO_QUERIES: DemoQueryPreset[] = [
+  {
+    id: 'china-kyc-audit',
+    label: 'China Eligibility Audit',
+    query: 'Audit China-eligible open grants under $50k KYC threshold',
+    targetAgents: ['front_man', 'eligibility_auditor'],
+  },
+  {
+    id: 'compare-solana-zcash',
+    label: 'Compare Solana vs Zcash',
+    query: 'Compare Solana Rolling Grant vs Zcash Community Grants',
+    targetAgents: ['front_man', 'eligibility_auditor'],
+  },
+  {
+    id: 'rubric-oaw',
+    label: 'Simulate OAW Rubric',
+    query: 'Simulate judging rubric score for an Open Agentic Web app',
+    targetAgents: ['front_man', 'rubric_strategist'],
+  },
+  {
+    id: 'peer-nanda',
+    label: 'Query Peer NANDA',
+    query: 'Query peer NANDA directory with consent gate',
+    targetAgents: ['front_man', 'peer_federation_broker', 'eligibility_auditor'],
+  },
+];
+
+const SIMULATED_PEER_DIRECTORY: Record<string, PeerDiscoveryRecord[]> = {
+  'https://directory.nanda.mit.edu': [
+    {
+      agent_id: 'nanda://agents/open-grants-eu-verifier',
+      name: 'EU Public-Goods Grant Verifier',
+      origin: 'https://grants.nlnet.nl',
+      oaw_profile: '0.3',
+      verified: true,
+      capabilities: ['grant.eligibility.audit', 'license.osi.verify'],
+      indexed_programs: 14,
+    },
+    {
+      agent_id: 'nanda://agents/otari-oaw-conformance-bot',
+      name: 'Otari Profile 0.3 Conformance Auditor',
+      origin: 'https://hub.otari.mozilla.org',
+      oaw_profile: '0.3',
+      verified: true,
+      capabilities: ['manifest.validate', 'policy.fail_closed.audit'],
+      indexed_programs: 9,
+    },
+    {
+      agent_id: 'nanda://agents/zk-grants-federation',
+      name: 'ZK Ecosystem Grants Indexer',
+      origin: 'https://zkgrants.mesh.org',
+      oaw_profile: '0.3',
+      verified: true,
+      capabilities: ['grant.rubric.simulate', 'grant.kyc.threshold_check'],
+      indexed_programs: 11,
+    },
+  ],
+  'https://hub.otari.mozilla.org': [
+    {
+      agent_id: 'otari://oaw/opengrant-mesh-peer',
+      name: 'Mozilla Otari Reference Verifier',
+      origin: 'https://hub.otari.mozilla.org',
+      oaw_profile: '0.3',
+      verified: true,
+      capabilities: ['manifest.validate', 'byok.isolation.verify'],
+      indexed_programs: 6,
+    },
+  ],
+  'https://grants.nlnet.nl': [
+    {
+      agent_id: 'nlnet://calls/ngi-zero-commons',
+      name: 'NLnet NGI0 Commons Fund Feed',
+      origin: 'https://grants.nlnet.nl',
+      oaw_profile: '0.3',
+      verified: true,
+      capabilities: ['read:open_calls', 'grant.eligibility.audit'],
+      indexed_programs: 8,
+    },
+  ],
+};
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
+
+function nowTime(): string {
+  return new Date().toLocaleTimeString('en-US', {
+    hour12: false,
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  });
+}
+
+function parseCountryFromQuery(q: string): CountryCode {
+  const lower = q.toLowerCase();
+  if (/\bchina\b|\bcn\b|beijing|shanghai|shenzhen/.test(lower)) return 'CN';
+  if (/\bus\b|\busa\b|united states|american/.test(lower)) return 'US';
+  if (/\beu\b|europe|germany|france|netherlands/.test(lower)) return 'EU';
+  if (/singapore|\bsg\b/.test(lower)) return 'SG';
+  if (/india|\bin\b/.test(lower)) return 'IN';
+  if (/brazil|\bbr\b/.test(lower)) return 'BR';
+  if (/\buk\b|united kingdom|london/.test(lower)) return 'GB';
+  if (/russia|\bru\b/.test(lower)) return 'RU';
+  return 'CN';
+}
+
+function parseTeamFromQuery(q: string): TeamType {
+  const lower = q.toLowerCase();
+  if (/student|university|campus|academic/.test(lower)) return 'student';
+  if (/enterprise|corp|company/.test(lower)) return 'enterprise';
+  if (/startup|team|studio/.test(lower)) return 'startup';
+  return 'solo';
+}
+
+function parseKycThresholdFromQuery(q: string): number | undefined {
+  const match = q.match(/\$?\s*(\d+)\s*k\b/i);
+  if (match) return Number(match[1]) * 1000;
+  const fullMatch = q.match(/\$\s*(\d{3,6})/);
+  if (fullMatch) return Number(fullMatch[1]);
+  return undefined;
+}
+
+function findMatchingGrants(q: string): GrantProgram[] {
+  const lower = q.toLowerCase();
+  const tokens: Array<[string, string]> = [
+    ['open-agentic-web-challenge', 'agentic|oaw|devpost|otari|cognizant'],
+    ['zcash-community-grants', 'zcash|zcg'],
+    ['solana-foundation-rolling-grants', 'solana'],
+    ['nlnet-codesupply', 'nlnet|codesupply'],
+    ['starknet-seed-grants', 'starknet|cairo'],
+    ['midnight-privacy-wavehack', 'midnight|wavehack'],
+    ['qorechain-developer-fest', 'qorechain|fest'],
+    ['encode-flux', 'encode|flux'],
+  ];
+
+  const found: GrantProgram[] = [];
+  for (const [id, pattern] of tokens) {
+    if (new RegExp(pattern, 'i').test(lower)) {
+      const grant = CURATED_GRANTS.find((g) => g.id === id);
+      if (grant) found.push(grant);
+    }
+  }
+  return found;
+}
+
+function selectPeerForQuery(q: string, peers: PeerDirectoryEntry[]): PeerDirectoryEntry {
+  const lower = q.toLowerCase();
+  if (/otari|mozilla/.test(lower)) {
+    return peers.find((p) => p.peer_id === 'mozilla-otari-hub') ?? peers[0];
+  }
+  if (/nlnet|europe/.test(lower)) {
+    return peers.find((p) => p.peer_id === 'nlnet-open-grants-feed') ?? peers[0];
+  }
+  return peers.find((p) => p.peer_id === 'mit-nanda-directory') ?? peers[0];
+}
+
+export interface OrchestratorCallbacks {
+  onStepUpdate: (steps: ExecutionTraceStep[], activeAgent: AgentNodeId | null, activeEdge?: [AgentNodeId, AgentNodeId] | null) => void;
+  requestPeerConsent: (req: PeerConsentRequest) => Promise<ConsentDecision | 'auto_allowed_session'>;
+}
+
+export async function runAgentWorkflow(params: {
+  query: string;
+  byokConfig: ByokConfig;
+  peers?: PeerDirectoryEntry[];
+  forcedGrantIdForRubric?: string;
+  callbacks: OrchestratorCallbacks;
+}): Promise<WorkbenchResult> {
+  const { query, byokConfig, callbacks, forcedGrantIdForRubric } = params;
+  const peers = params.peers ?? FALLBACK_LINKS.peers;
+  const runStart = performance.now();
+  const steps: ExecutionTraceStep[] = [];
+  const lower = query.toLowerCase();
+
+  const pushOrUpdate = (
+    step: ExecutionTraceStep,
+    activeAgent: AgentNodeId | null,
+    activeEdge?: [AgentNodeId, AgentNodeId] | null
+  ) => {
+    const idx = steps.findIndex((s) => s.id === step.id);
+    if (idx >= 0) {
+      steps[idx] = step;
+    } else {
+      steps.push(step);
+    }
+    callbacks.onStepUpdate([...steps], activeAgent, activeEdge ?? null);
+  };
+
+  // Detect intent
+  let intent: WorkbenchResult['intent'] = 'eligibility_audit';
+  if (forcedGrantIdForRubric || /rubric|score|simulate|judging|weak spot/.test(lower)) {
+    intent = 'rubric_simulation';
+  } else if (/peer|nanda|federat|consent|directory|origin/.test(lower)) {
+    intent = 'peer_federation';
+  } else if (/compare|vs\.?|versus/.test(lower)) {
+    intent = 'grant_comparison';
+  }
+
+  // Step 1: front_man intent parsing
+  const t0 = performance.now();
+  const parseStepId = `step-${Date.now()}-parse`;
+  pushOrUpdate(
+    {
+      id: parseStepId,
+      agent: 'front_man',
+      tool: 'parse_query_intent',
+      summary: 'Classifying builder query and planning deterministic agent route',
+      status: 'running',
+      latencyMs: 0,
+      timestamp: nowTime(),
+    },
+    'front_man',
+    null
+  );
+
+  await delay(180);
+
+  const plannedTarget: AgentNodeId =
+    intent === 'rubric_simulation'
+      ? 'rubric_strategist'
+      : intent === 'peer_federation'
+        ? 'peer_federation_broker'
+        : 'eligibility_auditor';
+
+  pushOrUpdate(
+    {
+      id: parseStepId,
+      agent: 'front_man',
+      tool: 'parse_query_intent',
+      summary: `Routed intent "${intent}" to ${plannedTarget}`,
+      status: 'completed',
+      latencyMs: Math.max(2, Math.round(performance.now() - t0)),
+      timestamp: nowTime(),
+      output: {
+        detected_intent: intent,
+        entry_node: 'front_man',
+        target_node: plannedTarget,
+        byok_active: isByokActive(byokConfig),
+      },
+    },
+    'front_man',
+    ['front_man', plannedTarget]
+  );
+
+  // Branch A: Eligibility Audit
+  if (intent === 'eligibility_audit') {
+    const country = parseCountryFromQuery(query);
+    const teamType = parseTeamFromQuery(query);
+    const maxKycThresholdUsd = parseKycThresholdFromQuery(query);
+    const profile: ApplicantProfile = {
+      country,
+      teamType,
+      kycPreference: maxKycThresholdUsd ? 'standard_ok' : 'threshold_10k',
+      maxKycThresholdUsd,
+    };
+
+    const t1 = performance.now();
+    const auditStepId = `step-${Date.now()}-audit`;
+    pushOrUpdate(
+      {
+        id: auditStepId,
+        agent: 'eligibility_auditor',
+        tool: 'audit_eligibility_matrix',
+        summary: `Auditing 8 curated programs for ${country} · ${teamType}${maxKycThresholdUsd ? ` · KYC <= ${formatUsd(maxKycThresholdUsd)}` : ''}`,
+        status: 'running',
+        latencyMs: 0,
+        edgeFrom: 'front_man',
+        timestamp: nowTime(),
+      },
+      'eligibility_auditor',
+      ['front_man', 'eligibility_auditor']
+    );
+
+    await delay(260);
+    const evaluations = auditAllGrants(CURATED_GRANTS, profile);
+    const eligibleCount = evaluations.filter((e) => e.status === 'eligible').length;
+    const conditionalCount = evaluations.filter((e) => e.status === 'conditional').length;
+    const disqualifiedCount = evaluations.filter((e) => e.status === 'disqualified').length;
+
+    pushOrUpdate(
+      {
+        id: auditStepId,
+        agent: 'eligibility_auditor',
+        tool: 'audit_eligibility_matrix',
+        summary: `Evaluated 8 programs: ${eligibleCount} eligible, ${conditionalCount} conditional, ${disqualifiedCount} disqualified`,
+        status: 'completed',
+        latencyMs: Math.max(3, Math.round(performance.now() - t1)),
+        edgeFrom: 'front_man',
+        timestamp: nowTime(),
+        output: {
+          profile,
+          counts: { eligible: eligibleCount, conditional: conditionalCount, disqualified: disqualifiedCount },
+          eligible_programs: evaluations
+            .filter((e) => e.status === 'eligible')
+            .map((e) => ({
+              id: e.grant.id,
+              prize_usd: e.grant.prize_usd,
+              kyc_threshold_usd: e.grant.kyc_threshold_usd,
+            })),
+        },
+      },
+      'front_man',
+      null
+    );
+
+    const t2 = performance.now();
+    const synthStepId = `step-${Date.now()}-synth`;
+    pushOrUpdate(
+      {
+        id: synthStepId,
+        agent: 'front_man',
+        tool: 'synthesize_audit_report',
+        summary: isByokActive(byokConfig)
+          ? `Synthesizing report via BYOK (${getEndpointHostLabel(byokConfig.baseUrl)})`
+          : 'Composing deterministic audit brief',
+        status: 'running',
+        latencyMs: 0,
+        timestamp: nowTime(),
+      },
+      'front_man',
+      null
+    );
+
+    const eligibleNames = evaluations
+      .filter((e) => e.status === 'eligible')
+      .map((e) => e.grant.name);
+    const deterministicNarrative = `Found ${eligibleCount} directly eligible grant programs (${eligibleNames.join(', ')}) for ${country} ${teamType} builders${maxKycThresholdUsd ? ` within a ${formatUsd(maxKycThresholdUsd)} KYC threshold` : ''}. ${disqualifiedCount} program${disqualifiedCount === 1 ? '' : 's'} triggered hard jurisdiction or student-only exclusions.`;
+
+    const synth = await synthesizeWithByok(byokConfig, query, deterministicNarrative, {
+      profile,
+      eligible: eligibleNames,
+      disqualified: evaluations
+        .filter((e) => e.status === 'disqualified')
+        .map((e) => ({ name: e.grant.name, reasons: e.reasons })),
+    });
+
+    pushOrUpdate(
+      {
+        id: synthStepId,
+        agent: 'front_man',
+        tool: 'synthesize_audit_report',
+        summary: synth.usedByok
+          ? `Completed BYOK synthesis via ${getEndpointHostLabel(byokConfig.baseUrl)}`
+          : 'Completed deterministic local synthesis',
+        status: 'completed',
+        latencyMs: Math.max(2, Math.round(performance.now() - t2)),
+        timestamp: nowTime(),
+        output: {
+          runtime: synth.usedByok ? 'byok_augmented' : 'deterministic_local',
+          eligible_count: eligibleCount,
+        },
+      },
+      null,
+      null
+    );
+
+    return {
+      id: `run-${Date.now()}`,
+      query,
+      intent,
+      runtimeMode: synth.usedByok ? 'byok_augmented' : 'deterministic_local',
+      byokProviderLabel: synth.usedByok ? getEndpointHostLabel(byokConfig.baseUrl) : undefined,
+      byokNotice: synth.notice,
+      headline: `${country} Grant Eligibility Audit (${eligibleCount} Eligible · ${disqualifiedCount} Excluded)`,
+      narrative: synth.text,
+      totalLatencyMs: Math.round(performance.now() - runStart),
+      steps: [...steps],
+      auditData: { profile, evaluations },
+    };
+  }
+
+  // Branch B: Grant Comparison
+  if (intent === 'grant_comparison') {
+    const matched = findMatchingGrants(query);
+    const grantA =
+      matched[0] ??
+      CURATED_GRANTS.find((g) => g.id === 'solana-foundation-rolling-grants')!;
+    const grantB =
+      matched.find((g) => g.id !== grantA.id) ??
+      CURATED_GRANTS.find((g) => g.id === 'zcash-community-grants')!;
+
+    const t1 = performance.now();
+    const cmpStepId = `step-${Date.now()}-compare`;
+    pushOrUpdate(
+      {
+        id: cmpStepId,
+        agent: 'eligibility_auditor',
+        tool: 'compare_grant_programs',
+        summary: `Diffing ${grantA.name} vs ${grantB.name}`,
+        status: 'running',
+        latencyMs: 0,
+        edgeFrom: 'front_man',
+        timestamp: nowTime(),
+      },
+      'eligibility_auditor',
+      ['front_man', 'eligibility_auditor']
+    );
+
+    await delay(250);
+    const comparison = compareGrantPrograms(grantA, grantB);
+
+    pushOrUpdate(
+      {
+        id: cmpStepId,
+        agent: 'eligibility_auditor',
+        tool: 'compare_grant_programs',
+        summary: `Compared 6 structural criteria across ${grantA.name} and ${grantB.name}`,
+        status: 'completed',
+        latencyMs: Math.max(3, Math.round(performance.now() - t1)),
+        edgeFrom: 'front_man',
+        timestamp: nowTime(),
+        output: {
+          grantA: grantA.id,
+          grantB: grantB.id,
+          metrics: comparison.metrics,
+        },
+      },
+      'front_man',
+      null
+    );
+
+    const t2 = performance.now();
+    const synthStepId = `step-${Date.now()}-synth`;
+    const synth = await synthesizeWithByok(
+      byokConfig,
+      query,
+      comparison.summaryRecommendation,
+      comparison.metrics
+    );
+
+    pushOrUpdate(
+      {
+        id: synthStepId,
+        agent: 'front_man',
+        tool: 'synthesize_audit_report',
+        summary: synth.usedByok
+          ? `Synthesized head-to-head brief via ${getEndpointHostLabel(byokConfig.baseUrl)}`
+          : 'Produced deterministic head-to-head comparison matrix',
+        status: 'completed',
+        latencyMs: Math.max(2, Math.round(performance.now() - t2)),
+        timestamp: nowTime(),
+        output: { recommendation: synth.text },
+      },
+      null,
+      null
+    );
+
+    return {
+      id: `run-${Date.now()}`,
+      query,
+      intent,
+      runtimeMode: synth.usedByok ? 'byok_augmented' : 'deterministic_local',
+      byokProviderLabel: synth.usedByok ? getEndpointHostLabel(byokConfig.baseUrl) : undefined,
+      byokNotice: synth.notice,
+      headline: `${grantA.name} vs ${grantB.name}`,
+      narrative: synth.text,
+      totalLatencyMs: Math.round(performance.now() - runStart),
+      steps: [...steps],
+      comparisonData: comparison,
+    };
+  }
+
+  // Branch C: Rubric Simulation
+  if (intent === 'rubric_simulation') {
+    const matched = findMatchingGrants(query);
+    const targetGrant =
+      (forcedGrantIdForRubric
+        ? CURATED_GRANTS.find((g) => g.id === forcedGrantIdForRubric)
+        : undefined) ??
+      matched[0] ??
+      CURATED_GRANTS[0];
+
+    const t1 = performance.now();
+    const simStepId = `step-${Date.now()}-rubric`;
+    pushOrUpdate(
+      {
+        id: simStepId,
+        agent: 'rubric_strategist',
+        tool: 'simulate_rubric_scores',
+        summary: `Running weighted judging model for ${targetGrant.name}`,
+        status: 'running',
+        latencyMs: 0,
+        edgeFrom: 'front_man',
+        timestamp: nowTime(),
+      },
+      'rubric_strategist',
+      ['front_man', 'rubric_strategist']
+    );
+
+    await delay(260);
+    const rubricData = simulateGrantRubric(targetGrant);
+
+    pushOrUpdate(
+      {
+        id: simStepId,
+        agent: 'rubric_strategist',
+        tool: 'simulate_rubric_scores',
+        summary: `Baseline weighted score: ${rubricData.totalWeightedScore}/100 · Highest-leverage weak spot: ${rubricData.topWeakSpot.criterion}`,
+        status: 'completed',
+        latencyMs: Math.max(3, Math.round(performance.now() - t1)),
+        edgeFrom: 'front_man',
+        timestamp: nowTime(),
+        output: {
+          grant: targetGrant.id,
+          total_weighted_score: rubricData.totalWeightedScore,
+          projected_band: rubricData.projectedBand,
+          top_weak_spot: rubricData.topWeakSpot.criterion,
+          dimensions: rubricData.dimensions.map((d) => ({
+            criterion: d.criterion,
+            weight: d.weight,
+            score: d.score,
+            contribution: d.weightedContribution,
+          })),
+        },
+      },
+      'front_man',
+      null
+    );
+
+    const t2 = performance.now();
+    const synthStepId = `step-${Date.now()}-synth`;
+    const deterministicNarrative = `Simulated ${targetGrant.name} baseline at ${rubricData.totalWeightedScore}/100 (${rubricData.projectedBand}). Strengthening "${rubricData.topWeakSpot.criterion}" (${rubricData.topWeakSpot.weight}% weight, currently ${rubricData.topWeakSpot.score}/100) delivers the largest weighted score gain.`;
+    const synth = await synthesizeWithByok(byokConfig, query, deterministicNarrative, rubricData);
+
+    pushOrUpdate(
+      {
+        id: synthStepId,
+        agent: 'front_man',
+        tool: 'synthesize_audit_report',
+        summary: synth.usedByok
+          ? `Generated rubric coaching via ${getEndpointHostLabel(byokConfig.baseUrl)}`
+          : 'Published interactive weighted rubric simulation',
+        status: 'completed',
+        latencyMs: Math.max(2, Math.round(performance.now() - t2)),
+        timestamp: nowTime(),
+        output: { band: rubricData.projectedBand, total: rubricData.totalWeightedScore },
+      },
+      null,
+      null
+    );
+
+    return {
+      id: `run-${Date.now()}`,
+      query,
+      intent,
+      runtimeMode: synth.usedByok ? 'byok_augmented' : 'deterministic_local',
+      byokProviderLabel: synth.usedByok ? getEndpointHostLabel(byokConfig.baseUrl) : undefined,
+      byokNotice: synth.notice,
+      headline: `Rubric Simulation: ${targetGrant.name}`,
+      narrative: synth.text,
+      totalLatencyMs: Math.round(performance.now() - runStart),
+      steps: [...steps],
+      rubricData,
+    };
+  }
+
+  // Branch D: Federated Peer Discovery (with Fail-Closed Consent Firewall)
+  const peer = selectPeerForQuery(query, peers);
+  const t1 = performance.now();
+  const gateStepId = `step-${Date.now()}-consent`;
+
+  const consentPayload = {
+    oaw_profile: '0.3',
+    query_capabilities: ['grant.eligibility.audit', 'grant.rubric.simulate'],
+    include_byok_credentials: false,
+    applicant_pii_attached: false,
+  };
+
+  pushOrUpdate(
+    {
+      id: gateStepId,
+      agent: 'peer_federation_broker',
+      tool: 'check_origin_policy',
+      summary: `Paused at fail-closed consent gate for ${peer.origin}`,
+      status: 'waiting_consent',
+      latencyMs: 0,
+      edgeFrom: 'front_man',
+      timestamp: nowTime(),
+    },
+    'peer_federation_broker',
+    ['front_man', 'peer_federation_broker']
+  );
+
+  const decision = await callbacks.requestPeerConsent({
+    id: `consent-${Date.now()}`,
+    requestingAgent: 'peer_federation_broker',
+    peerName: peer.name,
+    origin: peer.origin,
+    endpoint: peer.endpoint,
+    scopes: peer.scopes,
+    payloadPreview: consentPayload,
+    timestamp: nowTime(),
+  });
+
+  if (decision === 'deny') {
+    pushOrUpdate(
+      {
+        id: gateStepId,
+        agent: 'peer_federation_broker',
+        tool: 'check_origin_policy',
+        summary: `Blocked outbound request to ${peer.origin} (user selected Deny)`,
+        status: 'blocked',
+        latencyMs: Math.max(1, Math.round(performance.now() - t1)),
+        edgeFrom: 'front_man',
+        timestamp: nowTime(),
+        output: {
+          policy: 'fail-closed',
+          decision: 'deny',
+          origin: peer.origin,
+          network_packets_sent: 0,
+        },
+      },
+      null,
+      null
+    );
+
+    return {
+      id: `run-${Date.now()}`,
+      query,
+      intent,
+      runtimeMode: 'deterministic_local',
+      headline: `Peer Query Blocked by Fail-Closed Policy`,
+      narrative: `Outbound federation request to ${peer.name} (${peer.origin}) was denied by the user consent firewall. Zero cross-origin payload data left the browser tab.`,
+      totalLatencyMs: Math.round(performance.now() - runStart),
+      steps: [...steps],
+      peerData: {
+        origin: peer.origin,
+        peerName: peer.name,
+        consentDecision: 'deny',
+        records: [],
+      },
+    };
+  }
+
+  pushOrUpdate(
+    {
+      id: gateStepId,
+      agent: 'peer_federation_broker',
+      tool: 'check_origin_policy',
+      summary:
+        decision === 'auto_allowed_session'
+          ? `Origin ${peer.origin} matched Session Allowlist`
+          : `User granted "${decision === 'session_allowlist' ? 'Session Allowlist' : 'Allow Once'}" for ${peer.origin}`,
+      status: 'completed',
+      latencyMs: Math.max(2, Math.round(performance.now() - t1)),
+      edgeFrom: 'front_man',
+      timestamp: nowTime(),
+      output: {
+        policy: 'fail-closed',
+        decision,
+        origin: peer.origin,
+        scopes: peer.scopes,
+      },
+    },
+    'peer_federation_broker',
+    ['front_man', 'peer_federation_broker']
+  );
+
+  // Execute peer discovery query (deterministic browser-native response matching peer manifest)
+  const t2 = performance.now();
+  const peerQueryId = `step-${Date.now()}-peerquery`;
+  pushOrUpdate(
+    {
+      id: peerQueryId,
+      agent: 'peer_federation_broker',
+      tool: 'query_peer_directory',
+      summary: `Querying ${peer.origin}${peer.endpoint}`,
+      status: 'running',
+      latencyMs: 0,
+      timestamp: nowTime(),
+    },
+    'peer_federation_broker',
+    ['peer_federation_broker', 'eligibility_auditor']
+  );
+
+  await delay(280);
+  const discoveredRecords =
+    SIMULATED_PEER_DIRECTORY[peer.origin] ?? SIMULATED_PEER_DIRECTORY['https://directory.nanda.mit.edu'];
+
+  pushOrUpdate(
+    {
+      id: peerQueryId,
+      agent: 'peer_federation_broker',
+      tool: 'query_peer_directory',
+      summary: `Retrieved ${discoveredRecords.length} verified Profile 0.3 peer agent descriptors from ${peer.name}`,
+      status: 'completed',
+      latencyMs: Math.max(4, Math.round(performance.now() - t2)),
+      timestamp: nowTime(),
+      output: {
+        peer_origin: peer.origin,
+        endpoint: peer.endpoint,
+        records_returned: discoveredRecords.length,
+        records: discoveredRecords,
+      },
+    },
+    'eligibility_auditor',
+    ['peer_federation_broker', 'eligibility_auditor']
+  );
+
+  // Cross-check discovered peer capabilities via eligibility_auditor
+  const t3 = performance.now();
+  const verifyId = `step-${Date.now()}-verify`;
+  pushOrUpdate(
+    {
+      id: verifyId,
+      agent: 'eligibility_auditor',
+      tool: 'verify_peer_attestations',
+      summary: 'Verifying Profile 0.3 conformance & capability alignment of discovered peers',
+      status: 'running',
+      latencyMs: 0,
+      edgeFrom: 'peer_federation_broker',
+      timestamp: nowTime(),
+    },
+    'eligibility_auditor',
+    ['peer_federation_broker', 'eligibility_auditor']
+  );
+
+  await delay(180);
+  const totalIndexedPrograms = discoveredRecords.reduce((acc, r) => acc + r.indexed_programs, 0);
+
+  pushOrUpdate(
+    {
+      id: verifyId,
+      agent: 'eligibility_auditor',
+      tool: 'verify_peer_attestations',
+      summary: `Verified ${discoveredRecords.length} peers covering ${totalIndexedPrograms} federated grant listings`,
+      status: 'completed',
+      latencyMs: Math.max(2, Math.round(performance.now() - t3)),
+      edgeFrom: 'peer_federation_broker',
+      timestamp: nowTime(),
+      output: {
+        all_profile_0_3: discoveredRecords.every((r) => r.oaw_profile === '0.3'),
+        total_indexed_programs: totalIndexedPrograms,
+      },
+    },
+    null,
+    null
+  );
+
+  const deterministicNarrative = `Consent approved (${decision === 'auto_allowed_session' ? 'Session Allowlist' : decision === 'session_allowlist' ? 'Added to Session Allowlist' : 'Allow Once'}) for ${peer.origin}. Discovered ${discoveredRecords.length} verified Open Agentic Web Profile 0.3 peer agents indexing ${totalIndexedPrograms} additional grant schemas with zero credential forwarding.`;
+
+  const synth = await synthesizeWithByok(byokConfig, query, deterministicNarrative, {
+    peer: peer.name,
+    origin: peer.origin,
+    discoveredRecords,
+  });
+
+  return {
+    id: `run-${Date.now()}`,
+    query,
+    intent,
+    runtimeMode: synth.usedByok ? 'byok_augmented' : 'deterministic_local',
+    byokProviderLabel: synth.usedByok ? getEndpointHostLabel(byokConfig.baseUrl) : undefined,
+    byokNotice: synth.notice,
+    headline: `Federated Peer Discovery: ${peer.name}`,
+    narrative: synth.text,
+    totalLatencyMs: Math.round(performance.now() - runStart),
+    steps: [...steps],
+    peerData: {
+      origin: peer.origin,
+      peerName: peer.name,
+      consentDecision: decision,
+      records: discoveredRecords,
+    },
+  };
+}

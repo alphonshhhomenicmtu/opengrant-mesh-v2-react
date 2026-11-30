@@ -1,0 +1,50 @@
+{
+  "oaw_profile": "0.3",
+  "schema_version": "2026-01",
+  "site_id": "opengrant-mesh.oaw",
+  "name": "OpenGrant Mesh",
+  "description": "Browser-native multi-agent workbench for cross-border developer grant eligibility auditing, weighted judging rubric simulation, and fail-closed peer discovery.",
+  "entry_url": "/",
+  "network_graph": "/grant_mesh.network.json",
+  "peer_links": "/links.json",
+  "runtime": {
+    "execution_environment": "browser-tab-scoped",
+    "backend_required": false,
+    "deterministic_fallback": true,
+    "storage_policy": {
+      "credentials": "sessionStorage-only",
+      "allowlist": "session-memory",
+      "telemetry_exfiltration": "disabled"
+    }
+  },
+  "llm_router": {
+    "mode": "byok-optional",
+    "supported_protocols": ["openai-chat-completions-v1"],
+    "presets": [
+      {
+        "id": "mozilla-otari",
+        "label": "Mozilla Otari",
+        "base_url": "https://api.otari.ai/api/v1",
+        "default_model": "otari-default"
+      },
+      {
+        "id": "openai-compatible",
+        "label": "OpenAI Compatible",
+        "base_url": "https://api.openai.com/v1",
+        "default_model": "gpt-4o-mini"
+      }
+    ]
+  },
+  "security": {
+    "peer_origin_policy": "fail-closed",
+    "consent_modes": ["deny", "allow-once", "session-allowlist"],
+    "key_forwarding_to_peers": false,
+    "data_only_network_definition": true
+  },
+  "capabilities": [
+    "grant.eligibility.audit",
+    "grant.program.compare",
+    "grant.rubric.simulate",
+    "federation.peer.query"
+  ]
+}
