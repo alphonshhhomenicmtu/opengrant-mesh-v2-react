@@ -40,6 +40,7 @@ interface ExecutionWorkbenchProps {
   activeEdge: [AgentNodeId, AgentNodeId] | null;
   traceSteps: ExecutionTraceStep[];
   result: WorkbenchResult | null;
+  runError: string | null;
   onRunQuery: (query: string, forcedGrantIdForRubric?: string) => void;
   onOpenByok: () => void;
 }
@@ -189,6 +190,7 @@ export function ExecutionWorkbench({
   activeEdge,
   traceSteps,
   result,
+  runError,
   onRunQuery,
   onOpenByok,
 }: ExecutionWorkbenchProps) {
@@ -251,6 +253,8 @@ export function ExecutionWorkbench({
           </button>
         </div>
       </div>
+
+      {runError && <p role="alert" className="text-sm text-rose-300">{runError}</p>}
 
       {/* 4-Agent Visual Topology Graph */}
       <AgentTopologyGraph
@@ -525,7 +529,7 @@ export function ExecutionWorkbench({
                               <span className="inline-flex items-center gap-1.5 text-emerald-300 font-medium">
                                 <ShieldCheck className="w-3.5 h-3.5" />
                                 <span>
-                                  {result.peerData.consentDecision === 'allow_once'
+                                  {result.peerData.consentDecision === 'allow-once'
                                     ? 'Approved (Allow Once)'
                                     : 'Approved (Session Allowlist)'}
                                 </span>

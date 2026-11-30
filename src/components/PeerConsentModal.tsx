@@ -26,7 +26,7 @@ export function PeerConsentModal({ request, onDecide }: PeerConsentModalProps) {
             </h2>
             <p className="text-xs text-slate-300 mt-1">
               Agent <code className="font-mono text-indigo-300">{request.requestingAgent}</code>{' '}
-              requested outbound access to an external peer origin. Execution is paused until you
+              requested permission to simulate discovery for an external peer origin. Execution is paused until you
               approve or deny.
             </p>
           </div>
@@ -73,14 +73,14 @@ export function PeerConsentModal({ request, onDecide }: PeerConsentModalProps) {
           <div className="flex flex-wrap items-center gap-2.5">
             <button
               type="button"
-              onClick={() => onDecide('allow_once')}
+              onClick={() => onDecide('allow-once')}
               className="px-4 py-2 rounded-lg border border-[#2A3759] bg-[#131A2E] text-xs font-medium text-slate-100 hover:border-indigo-400/60 hover:bg-[#18223B] transition-colors cursor-pointer whitespace-nowrap"
             >
               Allow Once
             </button>
             <button
               type="button"
-              onClick={() => onDecide('session_allowlist')}
+              onClick={() => onDecide('session-allowlist')}
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white transition-colors cursor-pointer whitespace-nowrap"
             >
               <ShieldCheck className="w-4 h-4" />

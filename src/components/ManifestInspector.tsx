@@ -283,8 +283,8 @@ export function ManifestInspector({
                 firewallLogs.map((entry) => {
                   const denied = entry.decision === 'deny';
                   const allowlisted =
-                    entry.decision === 'session_allowlist' ||
-                    entry.decision === 'auto_allowed_session';
+                    entry.decision === 'session-allowlist' ||
+                    entry.decision === 'auto-allowed-session';
 
                   return (
                     <div key={entry.id} className="p-3.5 space-y-1 text-xs">
@@ -311,9 +311,9 @@ export function ManifestInspector({
                           <span>
                             {entry.decision === 'deny'
                               ? 'Denied'
-                              : entry.decision === 'allow_once'
+                              : entry.decision === 'allow-once'
                                 ? 'Allow Once'
-                                : entry.decision === 'session_allowlist'
+                                : entry.decision === 'session-allowlist'
                                   ? 'Added to Allowlist'
                                   : 'Session Allowlist Hit'}
                           </span>

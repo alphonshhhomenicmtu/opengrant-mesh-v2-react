@@ -46,7 +46,10 @@ export function simulateGrantRubric(
 
   const dimensions: RubricDimensionScore[] = Object.entries(grant.rubric_weights).map(
     ([criterion, weight]) => {
-      const rawScore = Math.max(0, Math.min(100, Math.round(baseScores[criterion] ?? 78)));
+      const requestedScore = baseScores[criterion];
+      const rawScore = Number.isFinite(requestedScore)
+        ? Math.max(0, Math.min(100, Math.round(requestedScore)))
+        : 78;
       const weightedContribution = Number(((rawScore * weight) / 100).toFixed(1));
       const status: RubricDimensionScore['status'] =
         rawScore >= 85 ? 'strong' : rawScore >= 75 ? 'moderate' : 'weak_spot';
@@ -84,7 +87,7 @@ export function simulateGrantRubric(
         : 'Needs Strengthening';
 
   const actionablePlan = rankedByUpside.slice(0, 3).map((dim, index) => {
-    const potentialGain = Number((((Math.min(95, dim.score + 15) - dim.score) * dim.weight) / 100).toFixed(1));
+    const potentialGain = Number((((Math.min(100, dim.score + 15) - dim.score) * dim.weight) / 100).toFixed(1));
     return `${index + 1}. ${dim.criterion} (${dim.weight}% wt · +${potentialGain} pts upside): ${dim.advice}`;
   });
 

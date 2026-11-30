@@ -1,9 +1,16 @@
+import { CONSENT_MODES } from '../types/mesh';
 import type {
   AgentManifestArtifact,
   ConformanceCheckItem,
   LinksArtifact,
   NetworkGraphArtifact,
 } from '../types/mesh';
+
+export const OAW_ARTIFACT_PATHS = {
+  manifest: './agent-manifest.json',
+  network: './grant_mesh.network.json',
+  links: './links.json',
+};
 
 export const FALLBACK_AGENT_MANIFEST: AgentManifestArtifact = {
   oaw_profile: '0.3',
@@ -12,9 +19,9 @@ export const FALLBACK_AGENT_MANIFEST: AgentManifestArtifact = {
   name: 'OpenGrant Mesh',
   description:
     'Browser-native multi-agent workbench for cross-border developer grant eligibility auditing, weighted judging rubric simulation, and fail-closed peer discovery.',
-  entry_url: '/',
-  network_graph: '/grant_mesh.network.json',
-  peer_links: '/links.json',
+  entry_url: './',
+  network_graph: OAW_ARTIFACT_PATHS.network,
+  peer_links: OAW_ARTIFACT_PATHS.links,
   runtime: {
     execution_environment: 'browser-tab-scoped',
     backend_required: false,
@@ -45,7 +52,7 @@ export const FALLBACK_AGENT_MANIFEST: AgentManifestArtifact = {
   },
   security: {
     peer_origin_policy: 'fail-closed',
-    consent_modes: ['deny', 'allow-once', 'session-allowlist'],
+    consent_modes: [...CONSENT_MODES],
     key_forwarding_to_peers: false,
     data_only_network_definition: true,
   },
@@ -192,9 +199,9 @@ export interface LoadedArtifacts {
 export async function loadOawArtifacts(): Promise<LoadedArtifacts> {
   try {
     const [mRes, nRes, lRes] = await Promise.all([
-      fetch('/agent-manifest.json', { cache: 'no-store' }),
-      fetch('/grant_mesh.network.json', { cache: 'no-store' }),
-      fetch('/links.json', { cache: 'no-store' }),
+      fetch(OAW_ARTIFACT_PATHS.manifest, { cache: 'no-store' }),
+      fetch(OAW_ARTIFACT_PATHS.network, { cache: 'no-store' }),
+      fetch(OAW_ARTIFACT_PATHS.links, { cache: 'no-store' }),
     ]);
 
     if (mRes.ok && nRes.ok && lRes.ok) {
@@ -224,8 +231,8 @@ export function evaluateConformance(artifacts: LoadedArtifacts): ConformanceChec
   const manifestValid =
     manifest.oaw_profile === '0.3' &&
     Boolean(manifest.site_id) &&
-    manifest.network_graph === '/grant_mesh.network.json' &&
-    manifest.peer_links === '/links.json';
+    manifest.network_graph === OAW_ARTIFACT_PATHS.network &&
+    manifest.peer_links === OAW_ARTIFACT_PATHS.links;
 
   const nodeIds = new Set(network.nodes.map((n) => n.id));
   const edgesValid = network.edges.every((e) => nodeIds.has(e.from) && nodeIds.has(e.to));
@@ -249,9 +256,7 @@ export function evaluateConformance(artifacts: LoadedArtifacts): ConformanceChec
   const peerPolicyValid =
     manifest.security.peer_origin_policy === 'fail-closed' &&
     links.default_policy === 'fail-closed' &&
-    manifest.security.consent_modes.includes('deny') &&
-    manifest.security.consent_modes.includes('allow-once') &&
-    manifest.security.consent_modes.includes('session-allowlist');
+    CONSENT_MODES.every((mode) => manifest.security.consent_modes.includes(mode));
 
   return [
     {

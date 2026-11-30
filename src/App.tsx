@@ -9,6 +9,7 @@ import {
   FALLBACK_AGENT_MANIFEST,
   FALLBACK_LINKS,
   FALLBACK_NETWORK_GRAPH,
+  OAW_ARTIFACT_PATHS,
   type LoadedArtifacts,
   loadOawArtifacts,
 } from './data/manifests';
@@ -25,6 +26,7 @@ import type {
   ConsentDecision,
   ExecutionTraceStep,
   FirewallAuditEntry,
+  PeerConsentDecision,
   PeerConsentRequest,
   PeerDirectoryEntry,
   WorkbenchResult,
@@ -45,10 +47,12 @@ export default function App() {
 
   // Workbench Runtime State
   const [isRunning, setIsRunning] = useState(false);
+  const runInProgressRef = useRef(false);
   const [activeAgent, setActiveAgent] = useState<AgentNodeId | null>(null);
   const [activeEdge, setActiveEdge] = useState<[AgentNodeId, AgentNodeId] | null>(null);
   const [traceSteps, setTraceSteps] = useState<ExecutionTraceStep[]>([]);
   const [result, setResult] = useState<WorkbenchResult | null>(null);
+  const [runError, setRunError] = useState<string | null>(null);
 
   // Fail-Closed Peer Firewall State
   const [sessionAllowlist, setSessionAllowlist] = useState<string[]>([]);
@@ -57,9 +61,10 @@ export default function App() {
   const [pendingConsent, setPendingConsent] = useState<PeerConsentRequest | null>(null);
   const consentResolverRef = useRef<((decision: ConsentDecision) => void) | null>(null);
 
-  useEffect(() => {
-    sessionAllowlistRef.current = sessionAllowlist;
-  }, [sessionAllowlist]);
+  const updateSessionAllowlist = useCallback((origins: string[]) => {
+    sessionAllowlistRef.current = origins;
+    setSessionAllowlist(origins);
+  }, []);
 
   // Load real static OAW Profile 0.3 artifacts from /public on mount
   useEffect(() => {
@@ -77,19 +82,33 @@ export default function App() {
   }, []);
 
   const requestPeerConsent = useCallback(
-    (req: PeerConsentRequest): Promise<ConsentDecision | 'auto_allowed_session'> => {
+    (req: PeerConsentRequest): Promise<PeerConsentDecision> => {
       if (sessionAllowlistRef.current.includes(req.origin)) {
         appendFirewallLog({
-          id: `fw-${Date.now()}`,
+          id: req.id,
           timestamp: req.timestamp,
           agent: req.requestingAgent,
           origin: req.origin,
           endpoint: req.endpoint,
           scopes: req.scopes,
-          decision: 'auto_allowed_session',
+          decision: 'auto-allowed-session',
           reason: 'Origin previously added to tab-scoped session allowlist.',
         });
-        return Promise.resolve('auto_allowed_session');
+        return Promise.resolve('auto-allowed-session');
+      }
+
+      if (consentResolverRef.current) {
+        appendFirewallLog({
+          id: req.id,
+          timestamp: req.timestamp,
+          agent: req.requestingAgent,
+          origin: req.origin,
+          endpoint: req.endpoint,
+          scopes: req.scopes,
+          decision: 'deny',
+          reason: 'A separate consent request is pending.',
+        });
+        return Promise.resolve('deny');
       }
 
       return new Promise<ConsentDecision>((resolve) => {
@@ -102,16 +121,15 @@ export default function App() {
 
   const handleConsentDecision = useCallback(
     (decision: ConsentDecision) => {
-      if (!pendingConsent) return;
+      const resolver = consentResolverRef.current;
+      if (!pendingConsent || !resolver) return;
 
-      if (decision === 'session_allowlist') {
-        setSessionAllowlist((prev) =>
-          prev.includes(pendingConsent.origin) ? prev : [...prev, pendingConsent.origin]
-        );
+      if (decision === 'session-allowlist') {
+        updateSessionAllowlist([...sessionAllowlistRef.current, pendingConsent.origin]);
       }
 
       appendFirewallLog({
-        id: `fw-${Date.now()}`,
+        id: pendingConsent.id,
         timestamp: pendingConsent.timestamp,
         agent: pendingConsent.requestingAgent,
         origin: pendingConsent.origin,
@@ -121,23 +139,25 @@ export default function App() {
         reason:
           decision === 'deny'
             ? 'Blocked by user under fail-closed peer-origin policy.'
-            : decision === 'allow_once'
+            : decision === 'allow-once'
               ? 'One-time outbound query permitted without persisting origin.'
               : 'Origin added to in-memory session allowlist for this browser tab.',
       });
 
-      const resolver = consentResolverRef.current;
       consentResolverRef.current = null;
       setPendingConsent(null);
-      resolver?.(decision);
+      resolver(decision);
     },
-    [pendingConsent, appendFirewallLog]
+    [pendingConsent, appendFirewallLog, updateSessionAllowlist]
   );
 
   const handleRunQuery = useCallback(
     async (query: string, forcedGrantIdForRubric?: string) => {
-      if (isRunning) return;
+      if (runInProgressRef.current) return;
+      runInProgressRef.current = true;
       setIsRunning(true);
+      setRunError(null);
+      setResult(null);
       setTraceSteps([]);
       setActiveAgent('front_man');
       setActiveEdge(null);
@@ -158,13 +178,16 @@ export default function App() {
           },
         });
         setResult(runResult);
+      } catch {
+        setRunError('The workflow stopped unexpectedly. Run the query again to retry.');
       } finally {
+        runInProgressRef.current = false;
         setIsRunning(false);
         setActiveAgent(null);
         setActiveEdge(null);
       }
     },
-    [isRunning, byokConfig, artifacts.links.peers, requestPeerConsent]
+    [byokConfig, artifacts.links.peers, requestPeerConsent]
   );
 
   // Run the default realistic demo query automatically on initial load so the workbench opens rich & populated
@@ -231,6 +254,7 @@ export default function App() {
             activeEdge={activeEdge}
             traceSteps={traceSteps}
             result={result}
+            runError={runError}
             onRunQuery={handleRunQuery}
             onOpenByok={() => setByokDrawerOpen(true)}
           />
@@ -246,9 +270,9 @@ export default function App() {
             sessionAllowlist={sessionAllowlist}
             firewallLogs={firewallLogs}
             onRevokeOrigin={(origin) =>
-              setSessionAllowlist((prev) => prev.filter((item) => item !== origin))
+              updateSessionAllowlist(sessionAllowlistRef.current.filter((item) => item !== origin))
             }
-            onClearAllowlist={() => setSessionAllowlist([])}
+            onClearAllowlist={() => updateSessionAllowlist([])}
             onTestPeerConsent={handleTestPeerGateFromInspector}
           />
         )}
@@ -261,7 +285,7 @@ export default function App() {
           </span>
           <div className="flex items-center gap-4 font-mono">
             <a
-              href="/agent-manifest.json"
+              href={OAW_ARTIFACT_PATHS.manifest}
               target="_blank"
               rel="noreferrer"
               className="hover:text-slate-200 transition-colors"
@@ -269,7 +293,7 @@ export default function App() {
               /agent-manifest.json
             </a>
             <a
-              href="/grant_mesh.network.json"
+              href={OAW_ARTIFACT_PATHS.network}
               target="_blank"
               rel="noreferrer"
               className="hover:text-slate-200 transition-colors"
@@ -277,7 +301,7 @@ export default function App() {
               /grant_mesh.network.json
             </a>
             <a
-              href="/links.json"
+              href={OAW_ARTIFACT_PATHS.links}
               target="_blank"
               rel="noreferrer"
               className="hover:text-slate-200 transition-colors"

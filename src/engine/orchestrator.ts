@@ -1,14 +1,15 @@
 import { CURATED_GRANTS } from '../data/grants';
 import { FALLBACK_LINKS } from '../data/manifests';
+import { CONSENT_MODES } from '../types/mesh';
 import type {
   AgentNodeId,
   ApplicantProfile,
   ByokConfig,
-  ConsentDecision,
   CountryCode,
   ExecutionTraceStep,
   GrantProgram,
   PeerConsentRequest,
+  PeerConsentDecision,
   PeerDirectoryEntry,
   PeerDiscoveryRecord,
   TeamType,
@@ -107,7 +108,7 @@ const SIMULATED_PEER_DIRECTORY: Record<string, PeerDiscoveryRecord[]> = {
 };
 
 function delay(ms: number): Promise<void> {
-  return new Promise((resolve) => window.setTimeout(resolve, ms));
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 function nowTime(): string {
@@ -125,7 +126,7 @@ function parseCountryFromQuery(q: string): CountryCode {
   if (/\bus\b|\busa\b|united states|american/.test(lower)) return 'US';
   if (/\beu\b|europe|germany|france|netherlands/.test(lower)) return 'EU';
   if (/singapore|\bsg\b/.test(lower)) return 'SG';
-  if (/india|\bin\b/.test(lower)) return 'IN';
+  if (/\bindia\b/.test(lower) || /\bIN\b/.test(q)) return 'IN';
   if (/brazil|\bbr\b/.test(lower)) return 'BR';
   if (/\buk\b|united kingdom|london/.test(lower)) return 'GB';
   if (/russia|\bru\b/.test(lower)) return 'RU';
@@ -141,11 +142,15 @@ function parseTeamFromQuery(q: string): TeamType {
 }
 
 function parseKycThresholdFromQuery(q: string): number | undefined {
-  const match = q.match(/\$?\s*(\d+)\s*k\b/i);
-  if (match) return Number(match[1]) * 1000;
-  const fullMatch = q.match(/\$\s*(\d{3,6})/);
-  if (fullMatch) return Number(fullMatch[1]);
-  return undefined;
+  const amountPattern = String.raw`(?:\$\s*)?(\d+(?:,\d{3})*(?:\.\d+)?)\s*(k\b)?`;
+  const capPattern = String.raw`(?:\bunder\b|\bup to\b|\bat most\b|\bmax(?:imum)?\b|<=)`;
+  const capBeforeKyc = new RegExp(String.raw`${capPattern}\s*${amountPattern}\s+KYC\b`, 'i');
+  const capAfterKyc = new RegExp(String.raw`\bKYC\s+(?:trigger|threshold)\s*${capPattern}\s*${amountPattern}`, 'i');
+  const match = q.match(capBeforeKyc) ?? q.match(capAfterKyc);
+  if (!match) return undefined;
+  const threshold = Number(match[1].replaceAll(',', ''));
+  const amount = match[2] ? threshold * 1000 : threshold;
+  return Number.isFinite(amount) ? amount : undefined;
 }
 
 function findMatchingGrants(q: string): GrantProgram[] {
@@ -171,7 +176,7 @@ function findMatchingGrants(q: string): GrantProgram[] {
   return found;
 }
 
-function selectPeerForQuery(q: string, peers: PeerDirectoryEntry[]): PeerDirectoryEntry {
+function selectPeerForQuery(q: string, peers: PeerDirectoryEntry[]): PeerDirectoryEntry | undefined {
   const lower = q.toLowerCase();
   if (/otari|mozilla/.test(lower)) {
     return peers.find((p) => p.peer_id === 'mozilla-otari-hub') ?? peers[0];
@@ -184,7 +189,7 @@ function selectPeerForQuery(q: string, peers: PeerDirectoryEntry[]): PeerDirecto
 
 export interface OrchestratorCallbacks {
   onStepUpdate: (steps: ExecutionTraceStep[], activeAgent: AgentNodeId | null, activeEdge?: [AgentNodeId, AgentNodeId] | null) => void;
-  requestPeerConsent: (req: PeerConsentRequest) => Promise<ConsentDecision | 'auto_allowed_session'>;
+  requestPeerConsent: (req: PeerConsentRequest) => Promise<PeerConsentDecision>;
 }
 
 export async function runAgentWorkflow(params: {
@@ -278,7 +283,7 @@ export async function runAgentWorkflow(params: {
     const profile: ApplicantProfile = {
       country,
       teamType,
-      kycPreference: maxKycThresholdUsd ? 'standard_ok' : 'threshold_10k',
+      kycPreference: maxKycThresholdUsd !== undefined ? 'standard_ok' : 'threshold_10k',
       maxKycThresholdUsd,
     };
 
@@ -289,7 +294,7 @@ export async function runAgentWorkflow(params: {
         id: auditStepId,
         agent: 'eligibility_auditor',
         tool: 'audit_eligibility_matrix',
-        summary: `Auditing 8 curated programs for ${country} · ${teamType}${maxKycThresholdUsd ? ` · KYC <= ${formatUsd(maxKycThresholdUsd)}` : ''}`,
+        summary: `Auditing 8 curated programs for ${country} · ${teamType}${maxKycThresholdUsd !== undefined ? ` · KYC trigger cap ${formatUsd(maxKycThresholdUsd)}` : ''}`,
         status: 'running',
         latencyMs: 0,
         edgeFrom: 'front_man',
@@ -352,7 +357,9 @@ export async function runAgentWorkflow(params: {
     const eligibleNames = evaluations
       .filter((e) => e.status === 'eligible')
       .map((e) => e.grant.name);
-    const deterministicNarrative = `Found ${eligibleCount} directly eligible grant programs (${eligibleNames.join(', ')}) for ${country} ${teamType} builders${maxKycThresholdUsd ? ` within a ${formatUsd(maxKycThresholdUsd)} KYC threshold` : ''}. ${disqualifiedCount} program${disqualifiedCount === 1 ? '' : 's'} triggered hard jurisdiction or student-only exclusions.`;
+    const eligibleList = eligibleNames.length ? ` (${eligibleNames.join(', ')})` : '';
+    const thresholdLabel = maxKycThresholdUsd !== undefined ? ` with a ${formatUsd(maxKycThresholdUsd)} KYC trigger cap` : '';
+    const deterministicNarrative = `Found ${eligibleCount} directly eligible grant programs${eligibleList} for ${country} ${teamType} builders${thresholdLabel}. ${disqualifiedCount} program${disqualifiedCount === 1 ? '' : 's'} failed a jurisdiction or team requirement.`;
 
     const synth = await synthesizeWithByok(byokConfig, query, deterministicNarrative, {
       profile,
@@ -405,7 +412,11 @@ export async function runAgentWorkflow(params: {
       CURATED_GRANTS.find((g) => g.id === 'solana-foundation-rolling-grants')!;
     const grantB =
       matched.find((g) => g.id !== grantA.id) ??
-      CURATED_GRANTS.find((g) => g.id === 'zcash-community-grants')!;
+      CURATED_GRANTS.find((g) => g.id === (
+        grantA.id === 'zcash-community-grants'
+          ? 'solana-foundation-rolling-grants'
+          : 'zcash-community-grants'
+      ))!;
 
     const t1 = performance.now();
     const cmpStepId = `step-${Date.now()}-compare`;
@@ -584,6 +595,7 @@ export async function runAgentWorkflow(params: {
 
   // Branch D: Federated Peer Discovery (with Fail-Closed Consent Firewall)
   const peer = selectPeerForQuery(query, peers);
+  if (!peer) throw new Error('No peer origins are configured.');
   const t1 = performance.now();
   const gateStepId = `step-${Date.now()}-consent`;
 
@@ -609,7 +621,7 @@ export async function runAgentWorkflow(params: {
     ['front_man', 'peer_federation_broker']
   );
 
-  const decision = await callbacks.requestPeerConsent({
+  const consentRequest: PeerConsentRequest = {
     id: `consent-${Date.now()}`,
     requestingAgent: 'peer_federation_broker',
     peerName: peer.name,
@@ -618,7 +630,20 @@ export async function runAgentWorkflow(params: {
     scopes: peer.scopes,
     payloadPreview: consentPayload,
     timestamp: nowTime(),
-  });
+  };
+  let decision: PeerConsentDecision = 'deny';
+  let denialReason = 'the consent handler failed';
+  try {
+    const response = await callbacks.requestPeerConsent(consentRequest);
+    if (response === 'auto-allowed-session' || CONSENT_MODES.includes(response)) {
+      decision = response;
+      denialReason = 'the consent gate returned Deny';
+    } else {
+      denialReason = 'the consent gate returned an unrecognized decision';
+    }
+  } catch {
+    // The firewall stays closed if consent cannot be obtained.
+  }
 
   if (decision === 'deny') {
     pushOrUpdate(
@@ -626,7 +651,7 @@ export async function runAgentWorkflow(params: {
         id: gateStepId,
         agent: 'peer_federation_broker',
         tool: 'check_origin_policy',
-        summary: `Blocked outbound request to ${peer.origin} (user selected Deny)`,
+        summary: `Blocked peer discovery for ${peer.origin} because ${denialReason}`,
         status: 'blocked',
         latencyMs: Math.max(1, Math.round(performance.now() - t1)),
         edgeFrom: 'front_man',
@@ -648,7 +673,7 @@ export async function runAgentWorkflow(params: {
       intent,
       runtimeMode: 'deterministic_local',
       headline: `Peer Query Blocked by Fail-Closed Policy`,
-      narrative: `Outbound federation request to ${peer.name} (${peer.origin}) was denied by the user consent firewall. Zero cross-origin payload data left the browser tab.`,
+      narrative: `The firewall blocked discovery for ${peer.name} (${peer.origin}) because ${denialReason}. Zero cross-origin payload data left the browser tab.`,
       totalLatencyMs: Math.round(performance.now() - runStart),
       steps: [...steps],
       peerData: {
@@ -666,9 +691,9 @@ export async function runAgentWorkflow(params: {
       agent: 'peer_federation_broker',
       tool: 'check_origin_policy',
       summary:
-        decision === 'auto_allowed_session'
+        decision === 'auto-allowed-session'
           ? `Origin ${peer.origin} matched Session Allowlist`
-          : `User granted "${decision === 'session_allowlist' ? 'Session Allowlist' : 'Allow Once'}" for ${peer.origin}`,
+          : `User granted "${decision === 'session-allowlist' ? 'Session Allowlist' : 'Allow Once'}" for ${peer.origin}`,
       status: 'completed',
       latencyMs: Math.max(2, Math.round(performance.now() - t1)),
       edgeFrom: 'front_man',
@@ -692,7 +717,7 @@ export async function runAgentWorkflow(params: {
       id: peerQueryId,
       agent: 'peer_federation_broker',
       tool: 'query_peer_directory',
-      summary: `Querying ${peer.origin}${peer.endpoint}`,
+      summary: `Looking up local fixture records for ${peer.name}`,
       status: 'running',
       latencyMs: 0,
       timestamp: nowTime(),
@@ -703,14 +728,14 @@ export async function runAgentWorkflow(params: {
 
   await delay(280);
   const discoveredRecords =
-    SIMULATED_PEER_DIRECTORY[peer.origin] ?? SIMULATED_PEER_DIRECTORY['https://directory.nanda.mit.edu'];
+    Object.hasOwn(SIMULATED_PEER_DIRECTORY, peer.origin) ? SIMULATED_PEER_DIRECTORY[peer.origin] : [];
 
   pushOrUpdate(
     {
       id: peerQueryId,
       agent: 'peer_federation_broker',
       tool: 'query_peer_directory',
-      summary: `Retrieved ${discoveredRecords.length} verified Profile 0.3 peer agent descriptors from ${peer.name}`,
+      summary: `Loaded ${discoveredRecords.length} simulated Profile 0.3 descriptors for ${peer.name}`,
       status: 'completed',
       latencyMs: Math.max(4, Math.round(performance.now() - t2)),
       timestamp: nowTime(),
@@ -757,7 +782,7 @@ export async function runAgentWorkflow(params: {
       edgeFrom: 'peer_federation_broker',
       timestamp: nowTime(),
       output: {
-        all_profile_0_3: discoveredRecords.every((r) => r.oaw_profile === '0.3'),
+        all_profile_0_3: discoveredRecords.length > 0 && discoveredRecords.every((r) => r.oaw_profile === '0.3'),
         total_indexed_programs: totalIndexedPrograms,
       },
     },
@@ -765,23 +790,15 @@ export async function runAgentWorkflow(params: {
     null
   );
 
-  const deterministicNarrative = `Consent approved (${decision === 'auto_allowed_session' ? 'Session Allowlist' : decision === 'session_allowlist' ? 'Added to Session Allowlist' : 'Allow Once'}) for ${peer.origin}. Discovered ${discoveredRecords.length} verified Open Agentic Web Profile 0.3 peer agents indexing ${totalIndexedPrograms} additional grant schemas with zero credential forwarding.`;
-
-  const synth = await synthesizeWithByok(byokConfig, query, deterministicNarrative, {
-    peer: peer.name,
-    origin: peer.origin,
-    discoveredRecords,
-  });
+  const deterministicNarrative = `Consent approved (${decision === 'auto-allowed-session' ? 'Session Allowlist' : decision === 'session-allowlist' ? 'Added to Session Allowlist' : 'Allow Once'}) for ${peer.origin}. The local directory returned ${discoveredRecords.length} peer records covering ${totalIndexedPrograms} indexed grant listings.`;
 
   return {
     id: `run-${Date.now()}`,
     query,
     intent,
-    runtimeMode: synth.usedByok ? 'byok_augmented' : 'deterministic_local',
-    byokProviderLabel: synth.usedByok ? getEndpointHostLabel(byokConfig.baseUrl) : undefined,
-    byokNotice: synth.notice,
+    runtimeMode: 'deterministic_local',
     headline: `Federated Peer Discovery: ${peer.name}`,
-    narrative: synth.text,
+    narrative: deterministicNarrative,
     totalLatencyMs: Math.round(performance.now() - runStart),
     steps: [...steps],
     peerData: {

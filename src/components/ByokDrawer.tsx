@@ -141,7 +141,7 @@ export function ByokDrawer({ open, config, onClose, onSave, onClear }: ByokDrawe
                   >
                     {presetKey === 'mozilla-otari'
                       ? 'Mozilla Otari'
-                      : presetKey === 'openai'
+                      : presetKey === 'openai-compatible'
                         ? 'OpenAI'
                         : 'Custom'}
                   </button>

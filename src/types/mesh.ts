@@ -110,7 +110,9 @@ export interface PeerDiscoveryRecord {
   indexed_programs: number;
 }
 
-export type ConsentDecision = 'deny' | 'allow_once' | 'session_allowlist';
+export const CONSENT_MODES = ['deny', 'allow-once', 'session-allowlist'] as const;
+export type ConsentDecision = (typeof CONSENT_MODES)[number];
+export type PeerConsentDecision = ConsentDecision | 'auto-allowed-session';
 
 export interface PeerConsentRequest {
   id: string;
@@ -130,7 +132,7 @@ export interface FirewallAuditEntry {
   origin: string;
   endpoint: string;
   scopes: string[];
-  decision: ConsentDecision | 'auto_allowed_session';
+  decision: PeerConsentDecision;
   reason: string;
 }
 
@@ -168,13 +170,13 @@ export interface WorkbenchResult {
   peerData?: {
     origin: string;
     peerName: string;
-    consentDecision: ConsentDecision | 'auto_allowed_session';
+    consentDecision: PeerConsentDecision;
     records: PeerDiscoveryRecord[];
   };
 }
 
 export interface ByokConfig {
-  preset: 'mozilla-otari' | 'openai' | 'custom';
+  preset: 'mozilla-otari' | 'openai-compatible' | 'custom';
   baseUrl: string;
   model: string;
   apiKey: string;

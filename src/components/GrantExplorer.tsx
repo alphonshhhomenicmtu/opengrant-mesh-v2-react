@@ -163,7 +163,7 @@ export function GrantExplorer({ onSimulateRubricInWorkbench }: GrantExplorerProp
           {/* KYC Preference Selector */}
           <div>
             <label htmlFor="matrix-kyc" className="block text-xs font-medium text-slate-300 mb-1.5">
-              KYC Verification Preference
+              KYC Trigger Preference
             </label>
             <select
               id="matrix-kyc"
@@ -172,8 +172,8 @@ export function GrantExplorer({ onSimulateRubricInWorkbench }: GrantExplorerProp
               className="w-full rounded-lg border border-[#263354] bg-[#0B1020] px-3.5 py-2.5 text-sm text-slate-100 focus:border-indigo-400 focus:outline-none cursor-pointer"
             >
               <option value="standard_ok">Standard KYC OK</option>
-              <option value="threshold_10k">Prefer KYC Threshold &gt;= $10,000</option>
-              <option value="no_kyc">No KYC Preferred (Flag Early Triggers)</option>
+              <option value="threshold_10k">Prefer KYC triggers at $10,000 or higher</option>
+              <option value="no_kyc">Prefer no KYC (flag verification requirements)</option>
             </select>
           </div>
         </div>

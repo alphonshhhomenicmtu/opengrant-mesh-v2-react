@@ -4,9 +4,9 @@
   "site_id": "opengrant-mesh.oaw",
   "name": "OpenGrant Mesh",
   "description": "Browser-native multi-agent workbench for cross-border developer grant eligibility auditing, weighted judging rubric simulation, and fail-closed peer discovery.",
-  "entry_url": "/",
-  "network_graph": "/grant_mesh.network.json",
-  "peer_links": "/links.json",
+  "entry_url": "./",
+  "network_graph": "./grant_mesh.network.json",
+  "peer_links": "./links.json",
   "runtime": {
     "execution_environment": "browser-tab-scoped",
     "backend_required": false,

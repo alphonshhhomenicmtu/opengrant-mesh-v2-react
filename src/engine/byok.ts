@@ -11,7 +11,7 @@ export const BYOK_PRESETS: Record<
     baseUrl: 'https://api.otari.ai/api/v1',
     defaultModel: 'otari-default',
   },
-  openai: {
+  'openai-compatible': {
     label: 'OpenAI',
     baseUrl: 'https://api.openai.com/v1',
     defaultModel: 'gpt-4o-mini',
@@ -34,11 +34,16 @@ export function loadByokConfig(): ByokConfig {
   try {
     const raw = window.sessionStorage.getItem(SESSION_KEY);
     if (!raw) return DEFAULT_BYOK_CONFIG;
-    const parsed = JSON.parse(raw) as Partial<ByokConfig>;
+    const parsed = JSON.parse(raw) as Record<string, unknown> | null;
+    if (!parsed) return DEFAULT_BYOK_CONFIG;
+    const storedPreset = parsed.preset === 'openai' ? 'openai-compatible' : parsed.preset;
+    const preset = storedPreset === 'openai-compatible' || storedPreset === 'custom'
+      ? storedPreset
+      : DEFAULT_BYOK_CONFIG.preset;
     return {
-      preset: parsed.preset ?? 'mozilla-otari',
-      baseUrl: typeof parsed.baseUrl === 'string' ? parsed.baseUrl : DEFAULT_BYOK_CONFIG.baseUrl,
-      model: typeof parsed.model === 'string' ? parsed.model : DEFAULT_BYOK_CONFIG.model,
+      preset,
+      baseUrl: typeof parsed.baseUrl === 'string' ? parsed.baseUrl : BYOK_PRESETS[preset].baseUrl,
+      model: typeof parsed.model === 'string' ? parsed.model : BYOK_PRESETS[preset].defaultModel,
       apiKey: typeof parsed.apiKey === 'string' ? parsed.apiKey : '',
     };
   } catch {
@@ -68,6 +73,9 @@ export function validateEndpointUrl(rawUrl: string): { valid: boolean; reason?: 
   if (!trimmed) return { valid: false, reason: 'Endpoint URL is required when using BYOK.' };
   try {
     const url = new URL(trimmed);
+    if (url.username || url.password || url.search || url.hash) {
+      return { valid: false, reason: 'Use a base URL without credentials, a query string, or a fragment.' };
+    }
     const isLocal = url.hostname === 'localhost' || url.hostname === '127.0.0.1';
     if (url.protocol !== 'https:' && !(url.protocol === 'http:' && isLocal)) {
       return {
@@ -103,13 +111,15 @@ export async function synthesizeWithByok(
     return { text: deterministicSummary, usedByok: false };
   }
 
-  const endpoint = `${config.baseUrl.replace(/\/+$/, '')}/chat/completions`;
+  const endpoint = `${config.baseUrl.trim().replace(/\/+$/, '')}/chat/completions`;
   const controller = new AbortController();
-  const timeout = window.setTimeout(() => controller.abort(), 12000);
+  const timeout = setTimeout(() => controller.abort(), 12000);
 
   try {
     const response = await fetch(endpoint, {
       method: 'POST',
+      redirect: 'error',
+      credentials: 'omit',
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${config.apiKey.trim()}`,
@@ -142,9 +152,10 @@ export async function synthesizeWithByok(
     }
 
     const payload = (await response.json()) as {
-      choices?: Array<{ message?: { content?: string } }>;
-    };
-    const content = payload.choices?.[0]?.message?.content?.trim();
+      choices?: Array<{ message?: { content?: unknown } }>;
+    } | null;
+    const rawContent = payload?.choices?.[0]?.message?.content;
+    const content = typeof rawContent === 'string' ? rawContent.trim() : '';
 
     if (!content) {
       return {
@@ -159,10 +170,11 @@ export async function synthesizeWithByok(
     return {
       text: deterministicSummary,
       usedByok: false,
-      notice:
-        'BYOK endpoint unreachable (network or CORS restriction); fell back cleanly to Deterministic Local Runtime.',
+      notice: controller.signal.aborted
+        ? 'BYOK timed out after 12 seconds. The local result is shown below.'
+        : 'BYOK could not complete the request. The local result is shown below.'
     };
   } finally {
-    window.clearTimeout(timeout);
+    clearTimeout(timeout);
   }
 }
