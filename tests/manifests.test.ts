@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import publicManifest from '../public/agent-manifest.json';
+import wellKnownManifest from '../public/.well-known/agent-manifest.json';
 import publicNetwork from '../public/grant_mesh.network.json';
 import publicLinks from '../public/links.json';
 import {
@@ -25,6 +26,31 @@ describe('static OAW artifacts', () => {
         id, base_url: preset.baseUrl, default_model: preset.defaultModel,
       }));
     }
+  });
+
+  it('keeps .well-known/agent-manifest.json aligned and resolves parent artifact URLs', () => {
+    const {
+      entry_url: rootEntry,
+      network_graph: rootNetwork,
+      peer_links: rootLinks,
+      ...rootShared
+    } = publicManifest;
+    const {
+      entry_url: wellKnownEntry,
+      network_graph: wellKnownNetwork,
+      peer_links: wellKnownLinks,
+      ...wellKnownShared
+    } = wellKnownManifest;
+
+    expect(wellKnownShared).toEqual(rootShared);
+    expect([rootEntry, rootNetwork, rootLinks]).toEqual([
+      './', './grant_mesh.network.json', './links.json',
+    ]);
+    expect([wellKnownEntry, wellKnownNetwork, wellKnownLinks].map((target) =>
+      new URL(target, 'https://host.example/project/.well-known/agent-manifest.json').pathname,
+    )).toEqual([
+      '/project/', '/project/grant_mesh.network.json', '/project/links.json',
+    ]);
   });
 
   it('loads each artifact relative to the current deployment directory', async () => {

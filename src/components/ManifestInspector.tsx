@@ -8,7 +8,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { evaluateConformance, type LoadedArtifacts } from '../data/manifests';
+import { OAW_ARTIFACT_PATHS, evaluateConformance, type LoadedArtifacts } from '../data/manifests';
 import type { FirewallAuditEntry, PeerDirectoryEntry } from '../types/mesh';
 import { JsonViewer } from './JsonViewer';
 
@@ -40,18 +40,18 @@ export function ManifestInspector({
     selectedArtifact === 'manifest'
       ? {
           filename: 'agent-manifest.json',
-          href: '/agent-manifest.json',
+          href: OAW_ARTIFACT_PATHS.manifest,
           data: artifacts.manifest,
         }
       : selectedArtifact === 'network'
         ? {
             filename: 'grant_mesh.network.json',
-            href: '/grant_mesh.network.json',
+            href: OAW_ARTIFACT_PATHS.network,
             data: artifacts.network,
           }
         : {
             filename: 'links.json',
-            href: '/links.json',
+            href: OAW_ARTIFACT_PATHS.links,
             data: artifacts.links,
           };
 

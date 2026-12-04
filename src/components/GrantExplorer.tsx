@@ -112,7 +112,8 @@ export function GrantExplorer({ onSimulateRubricInWorkbench }: GrantExplorerProp
         </h1>
         <p className="text-sm text-slate-400 mt-1.5 max-w-2xl">
           Configure your applicant jurisdiction, team structure, and KYC tolerance to evaluate 8
-          curated developer grant and hackathon programs with exact rule citations.
+          curated developer grant and hackathon verification snapshots with rule citations and links
+          to official sponsor terms.
         </p>
       </div>
 

@@ -31,6 +31,6 @@ npm test
 npm run build
 ```
 
-Publish `dist/` as a static site. The app and its manifest links use relative paths, so the same build works at a site root or a GitHub Pages project path. Open the deployed directory URL with a trailing slash. The build includes `agent-manifest.json`, `grant_mesh.network.json`, and `links.json`.
+Publish `dist/` as a static site. The app and its manifest links use relative paths, so the same build works at a site root or a GitHub Pages project path. Open the deployed directory URL with a trailing slash. The build includes `agent-manifest.json`, `.well-known/agent-manifest.json`, `grant_mesh.network.json`, `links.json`, and `.nojekyll`.
 
 [Apache License 2.0](LICENSE)

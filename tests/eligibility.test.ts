@@ -70,6 +70,29 @@ describe('eligibility rules', () => {
       { label: 'KYC Trigger Threshold', advantage: 'B', valueA: '$5,000', valueB: '$20,000' },
     ]));
   });
+
+  it('keeps curated catalog rules aligned with official Open Agentic Web and Encode FLUX terms', () => {
+    const oaw = CURATED_GRANTS.find((item) => item.id === 'open-agentic-web-challenge');
+    const flux = CURATED_GRANTS.find((item) => item.id === 'encode-flux');
+
+    expect(oaw).toBeDefined();
+    expect(oaw?.prize_usd).toBe(10_000);
+    expect(oaw?.jurisdiction_exclusions).toContain('BR');
+    expect(oaw?.url).toBe('https://cognizant-agenticweb.devpost.com/');
+    expect(evaluateGrantEligibility(oaw!, { ...profile, country: 'BR' }).status).toBe('disqualified');
+    expect(evaluateGrantEligibility(oaw!, { ...profile, country: 'CN' }).status).toBe('eligible');
+
+    expect(flux).toBeDefined();
+    expect(flux?.prize_usd).toBe(25_000);
+    expect(flux?.jurisdiction_exclusions).not.toContain('CN');
+    expect(flux?.url).toBe('https://www.encodeclub.com/programmes/bfl-flux-in-production');
+    expect(evaluateGrantEligibility(flux!, { ...profile, country: 'CN' }).status).toBe('eligible');
+
+    for (const item of CURATED_GRANTS) {
+      const weightSum = Object.values(item.rubric_weights).reduce((sum, weight) => sum + weight, 0);
+      expect(weightSum).toBe(100);
+    }
+  });
 });
 
 describe('rubric scoring', () => {
