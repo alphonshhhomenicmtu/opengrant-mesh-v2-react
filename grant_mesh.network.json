@@ -1,0 +1,82 @@
+{
+  "oaw_profile": "0.3",
+  "graph_type": "data-only-declarative",
+  "network_id": "opengrant-mesh-v1",
+  "entry_node": "front_man",
+  "nodes": [
+    {
+      "id": "front_man",
+      "label": "Front Man",
+      "role": "Orchestrator",
+      "description": "Parses natural-language builder queries, plans deterministic tool execution across specialist nodes, and synthesizes structured audit cards.",
+      "tools": ["parse_query_intent", "synthesize_audit_report"],
+      "requires_network": false,
+      "consent_required": false
+    },
+    {
+      "id": "eligibility_auditor",
+      "label": "Eligibility Auditor",
+      "role": "Jurisdiction, KYC & Gate Checker",
+      "description": "Evaluates applicant jurisdiction exclusions, KYC thresholds, student-only gates, team eligibility, and open-source license requirements against the curated grant registry.",
+      "tools": ["audit_eligibility_matrix", "compare_grant_programs"],
+      "requires_network": false,
+      "consent_required": false
+    },
+    {
+      "id": "rubric_strategist",
+      "label": "Rubric Strategist",
+      "role": "Weighted Score Simulator",
+      "description": "Simulates weighted judging scores across program criteria, computes expected composite percentile, and isolates highest-leverage weak spots.",
+      "tools": ["simulate_rubric_scores", "rank_improvement_levers"],
+      "requires_network": false,
+      "consent_required": false
+    },
+    {
+      "id": "peer_federation_broker",
+      "label": "Peer Federation Broker",
+      "role": "Cross-Origin Consent Broker",
+      "description": "Mediates cross-origin queries to external NANDA and Open Agentic Web peer directories under a strict fail-closed user consent firewall.",
+      "tools": ["check_origin_policy", "query_peer_directory"],
+      "requires_network": true,
+      "consent_required": true
+    }
+  ],
+  "edges": [
+    {
+      "id": "e_front_eligibility",
+      "from": "front_man",
+      "to": "eligibility_auditor",
+      "intent": "audit_or_compare",
+      "payload_schema": "EligibilityQueryPayload"
+    },
+    {
+      "id": "e_front_rubric",
+      "from": "front_man",
+      "to": "rubric_strategist",
+      "intent": "rubric_simulation",
+      "payload_schema": "RubricSimulationPayload"
+    },
+    {
+      "id": "e_front_peer",
+      "from": "front_man",
+      "to": "peer_federation_broker",
+      "intent": "federated_peer_lookup",
+      "payload_schema": "PeerDirectoryQueryPayload",
+      "policy_gate": "fail-closed-consent"
+    },
+    {
+      "id": "e_eligibility_rubric",
+      "from": "eligibility_auditor",
+      "to": "rubric_strategist",
+      "intent": "eligible_shortlist_scoring",
+      "payload_schema": "GrantShortlistPayload"
+    },
+    {
+      "id": "e_peer_eligibility",
+      "from": "peer_federation_broker",
+      "to": "eligibility_auditor",
+      "intent": "verify_discovered_grants",
+      "payload_schema": "ExternalGrantCandidateList"
+    }
+  ]
+}
