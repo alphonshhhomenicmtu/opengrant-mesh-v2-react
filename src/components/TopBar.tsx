@@ -94,7 +94,7 @@ export function TopBar({ activeTab, onSelectTab, onOpenByok, byokActive }: TopBa
             }`}
           >
             <KeyRound className="w-4 h-4 shrink-0" />
-            <span>{byokActive ? 'BYOK Active' : 'BYOK Router'}</span>
+            <span>{byokActive ? 'API Key Active' : 'API Key / Model'}</span>
           </button>
         </div>
       </div>

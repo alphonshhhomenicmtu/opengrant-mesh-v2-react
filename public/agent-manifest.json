@@ -3,10 +3,25 @@
   "schema_version": "2026-01",
   "site_id": "opengrant-mesh.oaw",
   "name": "OpenGrant Mesh",
+  "brand": "OpenGrant Mesh",
   "description": "Browser-native multi-agent workbench for cross-border developer grant eligibility auditing, weighted judging rubric simulation, and fail-closed peer discovery.",
   "entry_url": "./",
   "network_graph": "./grant_mesh.network.json",
   "peer_links": "./links.json",
+  "networks": [
+    {
+      "name": "opengrant_mesh",
+      "front_man": "front_man",
+      "hocon": "./grant_mesh.network.json",
+      "description": "Browser-native multi-agent workbench for cross-border developer grant eligibility auditing, weighted judging rubric simulation, and fail-closed peer discovery.",
+      "tags": ["agentified-website", "grants", "eligibility"],
+      "sample_queries": [
+        "Audit EU student grants under $25k KYC",
+        "Compare NLnet NGI0 vs Starknet Seed Grants",
+        "Simulate judging rubric score for Mozilla Otari"
+      ]
+    }
+  ],
   "runtime": {
     "execution_environment": "browser-tab-scoped",
     "backend_required": false,
@@ -19,6 +34,9 @@
   },
   "llm_router": {
     "mode": "byok-optional",
+    "base_url": "https://api.otari.ai/api/v1",
+    "mock": false,
+    "byok_router": "https://api.otari.ai/api/v1",
     "supported_protocols": ["openai-chat-completions-v1"],
     "presets": [
       {
@@ -34,6 +52,27 @@
         "default_model": "gpt-4o-mini"
       }
     ]
+  },
+  "allowed_peers": [],
+  "peer_policy": {
+    "mode": "closed",
+    "deny_origins": [],
+    "note": "Fail-closed peer-origin policy: external peers require explicit per-origin user consent."
+  },
+  "actions": {
+    "version": 1,
+    "agentTools": [
+      "audit_eligibility",
+      "compare_programs",
+      "simulate_rubric",
+      "export_grant_shortlist"
+    ],
+    "effects": {
+      "audit_eligibility": "read",
+      "compare_programs": "read",
+      "simulate_rubric": "read",
+      "export_grant_shortlist": "irreversible"
+    }
   },
   "security": {
     "peer_origin_policy": "fail-closed",

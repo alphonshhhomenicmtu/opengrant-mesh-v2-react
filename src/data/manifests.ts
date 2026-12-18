@@ -12,16 +12,35 @@ export const OAW_ARTIFACT_PATHS = {
   links: './links.json',
 };
 
+export const FRONT_MAN_INSTRUCTIONS =
+  'You are front_man, the orchestrator assistant on OpenGrant Mesh. Help developers audit cross-border grant eligibility, compare grant programs, simulate weighted judging rubrics, and prepare grant shortlists. Facts come only from website_* tool results and this conversation. Never fabricate programs, prize amounts, or KYC thresholds. Ask the user before running any irreversible shortlist export.';
+
 export const FALLBACK_AGENT_MANIFEST: AgentManifestArtifact = {
   oaw_profile: '0.3',
   schema_version: '2026-01',
   site_id: 'opengrant-mesh.oaw',
   name: 'OpenGrant Mesh',
+  brand: 'OpenGrant Mesh',
   description:
     'Browser-native multi-agent workbench for cross-border developer grant eligibility auditing, weighted judging rubric simulation, and fail-closed peer discovery.',
   entry_url: './',
   network_graph: OAW_ARTIFACT_PATHS.network,
   peer_links: OAW_ARTIFACT_PATHS.links,
+  networks: [
+    {
+      name: 'opengrant_mesh',
+      front_man: 'front_man',
+      hocon: './grant_mesh.network.json',
+      description:
+        'Browser-native multi-agent workbench for cross-border developer grant eligibility auditing, weighted judging rubric simulation, and fail-closed peer discovery.',
+      tags: ['agentified-website', 'grants', 'eligibility'],
+      sample_queries: [
+        'Audit EU student grants under $25k KYC',
+        'Compare NLnet NGI0 vs Starknet Seed Grants',
+        'Simulate judging rubric score for Mozilla Otari',
+      ],
+    },
+  ],
   runtime: {
     execution_environment: 'browser-tab-scoped',
     backend_required: false,
@@ -34,6 +53,9 @@ export const FALLBACK_AGENT_MANIFEST: AgentManifestArtifact = {
   },
   llm_router: {
     mode: 'byok-optional',
+    base_url: 'https://api.otari.ai/api/v1',
+    mock: false,
+    byok_router: 'https://api.otari.ai/api/v1',
     supported_protocols: ['openai-chat-completions-v1'],
     presets: [
       {
@@ -49,6 +71,27 @@ export const FALLBACK_AGENT_MANIFEST: AgentManifestArtifact = {
         default_model: 'gpt-4o-mini',
       },
     ],
+  },
+  allowed_peers: [],
+  peer_policy: {
+    mode: 'closed',
+    deny_origins: [],
+    note: 'Fail-closed peer-origin policy: external peers require explicit per-origin user consent.',
+  },
+  actions: {
+    version: 1,
+    agentTools: [
+      'audit_eligibility',
+      'compare_programs',
+      'simulate_rubric',
+      'export_grant_shortlist',
+    ],
+    effects: {
+      audit_eligibility: 'read',
+      compare_programs: 'read',
+      simulate_rubric: 'read',
+      export_grant_shortlist: 'irreversible',
+    },
   },
   security: {
     peer_origin_policy: 'fail-closed',
@@ -69,6 +112,88 @@ export const FALLBACK_NETWORK_GRAPH: NetworkGraphArtifact = {
   graph_type: 'data-only-declarative',
   network_id: 'opengrant-mesh-v1',
   entry_node: 'front_man',
+  metadata: {
+    description:
+      'Audit cross-border developer grant eligibility, compare programs, simulate weighted judging rubrics, and export shortlists.',
+    sample_queries: [
+      'Audit EU student grants under $25k KYC',
+      'Compare NLnet NGI0 vs Starknet Seed Grants',
+      'Simulate judging rubric score for Mozilla Otari',
+    ],
+  },
+  llm_config: {
+    model_name: 'alibaba/qwen3.8-flash',
+  },
+  max_steps: 12,
+  tools: [
+    {
+      name: 'front_man',
+      function: {
+        description:
+          'Orchestrates developer grant eligibility audits, program comparisons, weighted rubric simulations, and shortlist exports.',
+        parameters: {
+          type: 'object',
+          properties: {
+            request: {
+              type: 'string',
+              description: 'The grant audit or rubric simulation request in plain language.',
+            },
+          },
+          required: ['request'],
+        },
+      },
+      instructions: FRONT_MAN_INSTRUCTIONS,
+      tools: [
+        'eligibility_auditor',
+        'rubric_strategist',
+        'website_audit_eligibility',
+        'website_compare_programs',
+        'website_simulate_rubric',
+        'website_export_grant_shortlist',
+      ],
+    },
+    {
+      name: 'eligibility_auditor',
+      function: {
+        description:
+          'Evaluates applicant jurisdiction exclusions, KYC thresholds, student-only gates, team eligibility, and open-source license requirements.',
+      },
+      instructions:
+        'Evaluate applicant jurisdiction, KYC limit, team type, and license constraints using website_audit_eligibility and website_compare_programs.',
+      tools: ['website_audit_eligibility', 'website_compare_programs'],
+      allow: {
+        to_downstream: {
+          sly_data: ['jurisdiction', 'kyc_limit_usd', 'is_student'],
+        },
+      },
+    },
+    {
+      name: 'rubric_strategist',
+      function: {
+        description:
+          'Simulates weighted judging scores across program criteria and isolates highest-leverage weak spots.',
+      },
+      instructions:
+        'Simulate weighted judging scores and rank improvement levers using website_simulate_rubric.',
+      tools: ['website_simulate_rubric'],
+    },
+    {
+      name: 'website_audit_eligibility',
+      toolbox: 'website_audit_eligibility',
+    },
+    {
+      name: 'website_compare_programs',
+      toolbox: 'website_compare_programs',
+    },
+    {
+      name: 'website_simulate_rubric',
+      toolbox: 'website_simulate_rubric',
+    },
+    {
+      name: 'website_export_grant_shortlist',
+      toolbox: 'website_export_grant_shortlist',
+    },
+  ],
   nodes: [
     {
       id: 'front_man',

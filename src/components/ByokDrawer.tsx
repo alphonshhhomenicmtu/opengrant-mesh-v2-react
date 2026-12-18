@@ -59,7 +59,7 @@ export function ByokDrawer({ open, config, onClose, onSave, onClear }: ByokDrawe
       apiKey: draft.apiKey.trim(),
     });
     setSavedFeedback(true);
-    window.setTimeout(() => setSavedFeedback(false), 1800);
+    onClose();
   };
 
   return (
@@ -188,6 +188,7 @@ export function ByokDrawer({ open, config, onClose, onSave, onClear }: ByokDrawe
             <div className="relative">
               <input
                 id="byok-api-key"
+                data-agent-check="key"
                 type={showKey ? 'text' : 'password'}
                 value={draft.apiKey}
                 onChange={(e) => setDraft({ ...draft, apiKey: e.target.value })}
@@ -243,6 +244,7 @@ export function ByokDrawer({ open, config, onClose, onSave, onClear }: ByokDrawe
             </button>
             <button
               type="button"
+              data-agent-check="key-save"
               onClick={handleSave}
               className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-medium text-white transition-colors cursor-pointer whitespace-nowrap"
             >

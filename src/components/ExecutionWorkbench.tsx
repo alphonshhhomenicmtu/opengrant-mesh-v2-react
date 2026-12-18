@@ -324,6 +324,7 @@ export function ExecutionWorkbench({
               </label>
               <input
                 id="workbench-query-input"
+                data-agent-check="input"
                 type="text"
                 value={queryInput}
                 onChange={(e) => setQueryInput(e.target.value)}
@@ -332,6 +333,7 @@ export function ExecutionWorkbench({
               />
               <button
                 type="submit"
+                data-agent-check="send"
                 disabled={isRunning || !queryInput.trim()}
                 className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-sm font-medium text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >

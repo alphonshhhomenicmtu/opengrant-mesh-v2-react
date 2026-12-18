@@ -15,7 +15,7 @@ import type {
   TeamType,
   WorkbenchResult,
 } from '../types/mesh';
-import { getEndpointHostLabel, isByokActive, synthesizeWithByok } from './byok';
+import { getEndpointHostLabel, isByokActive, runAgentLoopWithByok, synthesizeWithByok } from './byok';
 import { auditAllGrants, compareGrantPrograms, formatUsd } from './eligibility';
 import { simulateGrantRubric } from './rubric';
 
@@ -190,6 +190,7 @@ function selectPeerForQuery(q: string, peers: PeerDirectoryEntry[]): PeerDirecto
 export interface OrchestratorCallbacks {
   onStepUpdate: (steps: ExecutionTraceStep[], activeAgent: AgentNodeId | null, activeEdge?: [AgentNodeId, AgentNodeId] | null) => void;
   requestPeerConsent: (req: PeerConsentRequest) => Promise<PeerConsentDecision>;
+  requestActionConfirmation?: (actionName: string, args: Record<string, unknown>) => Promise<boolean>;
 }
 
 export async function runAgentWorkflow(params: {
@@ -227,6 +228,175 @@ export async function runAgentWorkflow(params: {
     intent = 'peer_federation';
   } else if (/compare|vs\.?|versus/.test(lower)) {
     intent = 'grant_comparison';
+  }
+
+  // When BYOK is active (non-peer-federation), execute the OpenAI-compatible tool-calling loop first
+  if (intent !== 'peer_federation' && isByokActive(byokConfig)) {
+    let lastAuditData: WorkbenchResult['auditData'];
+    let lastComparison: ReturnType<typeof compareGrantPrograms> | undefined;
+    let lastRubric: ReturnType<typeof simulateGrantRubric> | undefined;
+
+    const loopRes = await runAgentLoopWithByok(byokConfig, query, async (toolName, rawArgs) => {
+      let parsed: Record<string, unknown> = {};
+      try {
+        const candidate = JSON.parse(rawArgs) as unknown;
+        if (candidate && typeof candidate === 'object') {
+          parsed = candidate as Record<string, unknown>;
+        }
+      } catch {
+        parsed = {};
+      }
+
+      const stepId = `step-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      if (toolName === 'website_audit_eligibility') {
+        const country = (typeof parsed.country === 'string' ? parsed.country.toUpperCase() : 'GLOBAL') as CountryCode;
+        const teamType = (typeof parsed.team_type === 'string' ? parsed.team_type : 'solo') as TeamType;
+        const maxKyc = typeof parsed.max_kyc_threshold_usd === 'number' ? parsed.max_kyc_threshold_usd : undefined;
+        const profile: ApplicantProfile = {
+          country,
+          teamType,
+          kycPreference: maxKyc !== undefined ? 'standard_ok' : 'threshold_10k',
+          maxKycThresholdUsd: maxKyc,
+        };
+        const evaluations = auditAllGrants(CURATED_GRANTS, profile);
+        lastAuditData = { profile, evaluations };
+        const eligible = evaluations.filter((e) => e.status === 'eligible').map((e) => e.grant.name);
+        pushOrUpdate(
+          {
+            id: stepId,
+            agent: 'eligibility_auditor',
+            tool: 'website_audit_eligibility',
+            summary: `Audited ${CURATED_GRANTS.length} grants via tool call (${eligible.length} eligible)`,
+            status: 'completed',
+            latencyMs: 5,
+            edgeFrom: 'front_man',
+            timestamp: nowTime(),
+            output: { country, teamType, eligible },
+          },
+          'eligibility_auditor',
+          ['front_man', 'eligibility_auditor']
+        );
+        return {
+          status: 'succeeded',
+          ok: true,
+          eligible_count: eligible.length,
+          eligible_grants: eligible,
+        };
+      }
+
+      if (toolName === 'website_compare_programs') {
+        const matched = findMatchingGrants(`${String(parsed.program_a ?? '')} ${String(parsed.program_b ?? '')}`);
+        const gA = matched[0] ?? CURATED_GRANTS[0];
+        const gB = matched.find((g) => g.id !== gA.id) ?? CURATED_GRANTS[1];
+        lastComparison = compareGrantPrograms(gA, gB);
+        pushOrUpdate(
+          {
+            id: stepId,
+            agent: 'eligibility_auditor',
+            tool: 'website_compare_programs',
+            summary: `Compared ${gA.name} vs ${gB.name}`,
+            status: 'completed',
+            latencyMs: 4,
+            edgeFrom: 'front_man',
+            timestamp: nowTime(),
+            output: { summary: lastComparison.summaryRecommendation },
+          },
+          'eligibility_auditor',
+          ['front_man', 'eligibility_auditor']
+        );
+        return {
+          status: 'succeeded',
+          ok: true,
+          summary: lastComparison.summaryRecommendation,
+          metrics: lastComparison.metrics,
+        };
+      }
+
+      if (toolName === 'website_simulate_rubric') {
+        const matched = findMatchingGrants(String(parsed.grant_name ?? query));
+        const target = matched[0] ?? CURATED_GRANTS[0];
+        lastRubric = simulateGrantRubric(target);
+        pushOrUpdate(
+          {
+            id: stepId,
+            agent: 'rubric_strategist',
+            tool: 'website_simulate_rubric',
+            summary: `Simulated rubric for ${target.name}: ${lastRubric.totalWeightedScore}/100`,
+            status: 'completed',
+            latencyMs: 4,
+            edgeFrom: 'front_man',
+            timestamp: nowTime(),
+            output: { total: lastRubric.totalWeightedScore, band: lastRubric.projectedBand },
+          },
+          'rubric_strategist',
+          ['front_man', 'rubric_strategist']
+        );
+        return {
+          status: 'succeeded',
+          ok: true,
+          grant: target.name,
+          total_score: lastRubric.totalWeightedScore,
+          band: lastRubric.projectedBand,
+        };
+      }
+
+      if (toolName === 'website_export_grant_shortlist') {
+        const approved = callbacks.requestActionConfirmation
+          ? await callbacks.requestActionConfirmation(toolName, parsed)
+          : typeof window !== 'undefined' && typeof window.confirm === 'function'
+            ? window.confirm(`Confirm irreversible action ${toolName} with arguments ${JSON.stringify(parsed)}?`)
+            : false;
+
+        pushOrUpdate(
+          {
+            id: stepId,
+            agent: 'front_man',
+            tool: 'website_export_grant_shortlist',
+            summary: approved
+              ? 'User confirmed irreversible shortlist export.'
+              : 'User declined irreversible shortlist export.',
+            status: approved ? 'completed' : 'blocked',
+            latencyMs: 3,
+            timestamp: nowTime(),
+            output: { approved, args: parsed },
+          },
+          'front_man',
+          null
+        );
+
+        if (!approved) {
+          return {
+            status: 'cancelled',
+            ok: false,
+            reason: 'Visitor declined irreversible shortlist export.',
+          };
+        }
+        return {
+          status: 'succeeded',
+          ok: true,
+          exported: parsed.grant_ids ?? [],
+        };
+      }
+
+      return { status: 'error', ok: false, reason: `Unknown tool: ${toolName}` };
+    });
+
+    if (loopRes.usedByok && loopRes.text) {
+      return {
+        id: `run-${Date.now()}`,
+        query,
+        intent,
+        runtimeMode: 'byok_augmented',
+        byokProviderLabel: getEndpointHostLabel(byokConfig.baseUrl),
+        headline: 'Agentic Network Response',
+        narrative: loopRes.text,
+        totalLatencyMs: Math.round(performance.now() - runStart),
+        steps: [...steps],
+        auditData: lastAuditData,
+        comparisonData: lastComparison,
+        rubricData: lastRubric,
+      };
+    }
   }
 
   // Step 1: front_man intent parsing

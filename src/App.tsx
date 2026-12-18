@@ -60,6 +60,38 @@ export default function App() {
   const [firewallLogs, setFirewallLogs] = useState<FirewallAuditEntry[]>([]);
   const [pendingConsent, setPendingConsent] = useState<PeerConsentRequest | null>(null);
   const consentResolverRef = useRef<((decision: ConsentDecision) => void) | null>(null);
+  const [pendingActionConfirm, setPendingActionConfirm] = useState<{
+    actionName: string;
+    args: Record<string, unknown>;
+  } | null>(null);
+  const actionConfirmResolverRef = useRef<((approved: boolean) => void) | null>(null);
+
+  const requestActionConfirmation = useCallback(
+    (actionName: string, args: Record<string, unknown>) =>
+      new Promise<boolean>((resolve) => {
+        actionConfirmResolverRef.current = resolve;
+        setPendingActionConfirm({ actionName, args });
+      }),
+    []
+  );
+
+  const handleActionConfirmDecision = useCallback((approved: boolean) => {
+    const resolver = actionConfirmResolverRef.current;
+    actionConfirmResolverRef.current = null;
+    setPendingActionConfirm(null);
+    if (resolver) resolver(approved);
+  }, []);
+
+  useEffect(() => {
+    if (!pendingActionConfirm) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        handleActionConfirmDecision(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [pendingActionConfirm, handleActionConfirmDecision]);
 
   const updateSessionAllowlist = useCallback((origins: string[]) => {
     sessionAllowlistRef.current = origins;
@@ -175,6 +207,7 @@ export default function App() {
               setActiveEdge(edge ?? null);
             },
             requestPeerConsent,
+            requestActionConfirmation,
           },
         });
         setResult(runResult);
@@ -187,7 +220,7 @@ export default function App() {
         setActiveEdge(null);
       }
     },
-    [byokConfig, artifacts.links.peers, requestPeerConsent]
+    [byokConfig, artifacts.links.peers, requestPeerConsent, requestActionConfirmation]
   );
 
   // Run the default realistic demo query automatically on initial load so the workbench opens rich & populated
@@ -321,6 +354,44 @@ export default function App() {
       />
 
       <PeerConsentModal request={pendingConsent} onDecide={handleConsentDecision} />
+
+      {pendingActionConfirm && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-[2px]"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="irreversible-action-title"
+        >
+          <div className="w-full max-w-md rounded-xl border border-amber-500/40 bg-[#131A2E] p-6 shadow-2xl space-y-4">
+            <h2 id="irreversible-action-title" className="font-display text-base font-semibold text-white">
+              Confirm Irreversible Action: {pendingActionConfirm.actionName}
+            </h2>
+            <p className="text-xs text-slate-300 leading-relaxed">
+              The agent requested to execute <code className="font-mono text-amber-300">{pendingActionConfirm.actionName}</code>.
+              Review the arguments below before allowing this operation.
+            </p>
+            <pre className="rounded-lg border border-[#1F2A44] bg-[#0B1020] p-3 text-xs font-mono text-slate-200 overflow-x-auto max-h-40">
+              {JSON.stringify(pendingActionConfirm.args, null, 2)}
+            </pre>
+            <div className="flex items-center justify-end gap-3 pt-2">
+              <button
+                type="button"
+                onClick={() => handleActionConfirmDecision(false)}
+                className="px-4 py-2 rounded-lg border border-[#263354] text-xs font-medium text-slate-300 hover:text-white hover:bg-[#18223B] cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => handleActionConfirmDecision(true)}
+                className="px-4 py-2 rounded-lg bg-amber-600 hover:bg-amber-500 text-xs font-medium text-white cursor-pointer"
+              >
+                Allow
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

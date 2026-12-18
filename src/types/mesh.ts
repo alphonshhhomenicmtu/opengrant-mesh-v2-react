@@ -206,6 +206,15 @@ export interface NetworkGraphArtifact {
   graph_type: string;
   network_id: string;
   entry_node: AgentNodeId;
+  metadata?: {
+    description: string;
+    sample_queries: string[];
+  };
+  llm_config?: {
+    model_name: string;
+  };
+  max_steps?: number;
+  tools?: Record<string, unknown>[];
   nodes: NetworkNodeSpec[];
   edges: NetworkEdgeSpec[];
 }
@@ -215,10 +224,19 @@ export interface AgentManifestArtifact {
   schema_version: string;
   site_id: string;
   name: string;
+  brand?: string;
   description: string;
   entry_url: string;
   network_graph: string;
   peer_links: string;
+  networks: {
+    name: string;
+    front_man: string;
+    hocon: string;
+    description: string;
+    tags?: string[];
+    sample_queries?: string[];
+  }[];
   runtime: {
     execution_environment: string;
     backend_required: boolean;
@@ -231,6 +249,9 @@ export interface AgentManifestArtifact {
   };
   llm_router: {
     mode: string;
+    base_url: string;
+    mock: boolean;
+    byok_router: string;
     supported_protocols: string[];
     presets: {
       id: string;
@@ -238,6 +259,17 @@ export interface AgentManifestArtifact {
       base_url: string;
       default_model: string;
     }[];
+  };
+  allowed_peers: string[];
+  peer_policy: {
+    mode: string;
+    deny_origins: string[];
+    note?: string;
+  };
+  actions: {
+    version: number;
+    agentTools: string[];
+    effects: Record<string, string>;
   };
   security: {
     peer_origin_policy: string;
