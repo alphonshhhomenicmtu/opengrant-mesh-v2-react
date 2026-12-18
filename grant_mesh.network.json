@@ -3,6 +3,82 @@
   "graph_type": "data-only-declarative",
   "network_id": "opengrant-mesh-v1",
   "entry_node": "front_man",
+  "metadata": {
+    "description": "Audit cross-border developer grant eligibility, compare programs, simulate weighted judging rubrics, and export shortlists.",
+    "sample_queries": [
+      "Audit EU student grants under $25k KYC",
+      "Compare NLnet NGI0 vs Starknet Seed Grants",
+      "Simulate judging rubric score for Mozilla Otari"
+    ]
+  },
+  "llm_config": {
+    "model_name": "alibaba/qwen3.8-flash"
+  },
+  "max_steps": 12,
+  "tools": [
+    {
+      "name": "front_man",
+      "function": {
+        "description": "Orchestrates developer grant eligibility audits, program comparisons, weighted rubric simulations, and shortlist exports.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "request": {
+              "type": "string",
+              "description": "The grant audit or rubric simulation request in plain language."
+            }
+          },
+          "required": ["request"]
+        }
+      },
+      "instructions": "You are front_man, the orchestrator assistant on OpenGrant Mesh. Help developers audit cross-border grant eligibility, compare grant programs, simulate weighted judging rubrics, and prepare grant shortlists. Facts come only from website_* tool results and this conversation. Never fabricate programs, prize amounts, or KYC thresholds. Ask the user before running any irreversible shortlist export.",
+      "tools": [
+        "eligibility_auditor",
+        "rubric_strategist",
+        "website_audit_eligibility",
+        "website_compare_programs",
+        "website_simulate_rubric",
+        "website_export_grant_shortlist"
+      ]
+    },
+    {
+      "name": "eligibility_auditor",
+      "function": {
+        "description": "Evaluates applicant jurisdiction exclusions, KYC thresholds, student-only gates, team eligibility, and open-source license requirements."
+      },
+      "instructions": "Evaluate applicant jurisdiction, KYC limit, team type, and license constraints using website_audit_eligibility and website_compare_programs.",
+      "tools": ["website_audit_eligibility", "website_compare_programs"],
+      "allow": {
+        "to_downstream": {
+          "sly_data": ["jurisdiction", "kyc_limit_usd", "is_student"]
+        }
+      }
+    },
+    {
+      "name": "rubric_strategist",
+      "function": {
+        "description": "Simulates weighted judging scores across program criteria and isolates highest-leverage weak spots."
+      },
+      "instructions": "Simulate weighted judging scores and rank improvement levers using website_simulate_rubric.",
+      "tools": ["website_simulate_rubric"]
+    },
+    {
+      "name": "website_audit_eligibility",
+      "toolbox": "website_audit_eligibility"
+    },
+    {
+      "name": "website_compare_programs",
+      "toolbox": "website_compare_programs"
+    },
+    {
+      "name": "website_simulate_rubric",
+      "toolbox": "website_simulate_rubric"
+    },
+    {
+      "name": "website_export_grant_shortlist",
+      "toolbox": "website_export_grant_shortlist"
+    }
+  ],
   "nodes": [
     {
       "id": "front_man",
